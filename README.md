@@ -1,3 +1,4 @@
+![Tests](https://github.com/adiiii789/SWE_II_PDA/actions/workflows/tests.yml/badge.svg)
 # EVE
 
 Enhanced Virtual Entity
