@@ -1,9 +1,11 @@
 import json
+import subprocess
 import unittest
 from unittest import mock
 
 from backend import api
-from backend.events import POPUP_ENLARGED, events
+from backend.events import POPUP_ENLARGED, SPEECH_OUTPUT, events
+from tests.assistant.test_settings import MemoryStore
 from backend.views import InvalidViewRequestError
 
 
@@ -70,6 +72,25 @@ class SpeechApiTest(unittest.TestCase):
         api.stop_speaking()
         self.speech_output.stop.assert_called_once()
 
+    def test_read_aloud_is_on_by_default_and_remembered(self):
+        store = MemoryStore()
+        with mock.patch.object(api, "default_store", return_value=store):
+            self.assertTrue(api.read_aloud())
+            self.assertFalse(api.set_read_aloud(False))
+            self.assertFalse(api.read_aloud())
+            self.assertEqual(store.values, {api.READ_ALOUD: False})
+            self.speech_output.stop.assert_called_once()   # ausschalten bricht laufendes Vorlesen ab
+            self.assertTrue(api.set_read_aloud(True))
+            self.speech_output.stop.assert_called_once()
+
+    def test_messages_are_not_spoken_when_read_aloud_is_off(self):
+        with mock.patch.object(api, "default_store", return_value=MemoryStore(read_aloud=False)):
+            api._speak("Hallo")
+        self.speech_output.speak.assert_not_called()
+        with mock.patch.object(api, "default_store", return_value=MemoryStore()):
+            api._speak("Hallo")
+        self.speech_output.speak.assert_called_once_with("Hallo")
+
     def test_without_speech_packages(self):
         with mock.patch.object(api, "_speech_input", return_value=None), \
                 mock.patch.object(api, "_speech_output", return_value=None):
@@ -82,15 +103,59 @@ class SpeechApiTest(unittest.TestCase):
                 api.speak("Hallo")
 
 
+class SpeakingStateTest(unittest.TestCase):
+    def test_speaking_state_goes_to_the_popup(self):
+        received = []
+        self.addCleanup(events.subscribe(lambda name, payload: received.append((name, payload))))
+        with mock.patch.object(api, "create_speech_output") as create:
+            api._speech_output.__wrapped__()   # ohne Cache: erzeugt eine eigene Sprachausgabe
+        on_change = create.call_args.args[1]
+        on_change(True)
+        self.assertEqual(received, [(SPEECH_OUTPUT, {"speaking": True})])
+
+
 class OpenLinkTest(unittest.TestCase):
+    TRACK_ID = "0ACACkoHUwgfgY5CxVIL4N"
+    SPOTIFY_URL = f"https://open.spotify.com/track/{TRACK_ID}"
+
     def test_opens_web_links_in_browser(self):
         with mock.patch("webbrowser.open") as browser:
             api.open_link("https://ollama.com")
         browser.assert_called_once_with("https://ollama.com")
 
+    def test_spotify_track_opens_in_macos_app(self):
+        with mock.patch.object(api.sys, "platform", "darwin"), \
+                mock.patch.object(api.subprocess, "run") as launch, mock.patch("webbrowser.open") as browser:
+            api.open_link(self.SPOTIFY_URL)
+        launch.assert_called_once_with(
+            ["/usr/bin/open", "-b", "com.spotify.client", f"spotify:track:{self.TRACK_ID}"],
+            check=True, capture_output=True, timeout=5)
+        browser.assert_not_called()
+
+    def test_spotify_track_opens_in_windows_app(self):
+        with mock.patch.object(api.sys, "platform", "win32"), \
+                mock.patch.object(api.os, "startfile", create=True) as launch, mock.patch("webbrowser.open") as browser:
+            api.open_link(self.SPOTIFY_URL)
+        launch.assert_called_once_with(f"spotify:track:{self.TRACK_ID}")
+        browser.assert_not_called()
+
+    def test_spotify_launch_failure_opens_browser(self):
+        with mock.patch.object(api.sys, "platform", "darwin"), \
+                mock.patch.object(api.subprocess, "run", side_effect=subprocess.CalledProcessError(1, "open")), \
+                mock.patch("webbrowser.open") as browser:
+            api.open_link(self.SPOTIFY_URL)
+        browser.assert_called_once_with(self.SPOTIFY_URL)
+
+    def test_similar_spotify_host_opens_only_in_browser(self):
+        url = self.SPOTIFY_URL.replace("spotify.com", "spotify.com.example")
+        with mock.patch.object(api, "_open_spotify_track") as launch, mock.patch("webbrowser.open") as browser:
+            api.open_link(url)
+        launch.assert_not_called()
+        browser.assert_called_once_with(url)
+
     def test_rejects_other_schemes(self):
         with mock.patch("webbrowser.open") as browser:
-            for url in ("javascript:alert(1)", "file:///C:/Windows/System32/cmd.exe"):
+            for url in ("javascript:alert(1)", "file:///C:/Windows/System32/cmd.exe", f"spotify:track:{self.TRACK_ID}"):
                 with self.assertRaises(ValueError):
                     api.open_link(url)
         browser.assert_not_called()

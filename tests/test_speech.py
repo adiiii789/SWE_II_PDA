@@ -131,9 +131,11 @@ class FakeSynthesizer:
     def __init__(self, error=None):
         self.error = error
         self.texts = []
+        self.voices = []
 
-    def synthesize(self, text):
+    def synthesize(self, text, voice=None):
         self.texts.append(text)
+        self.voices.append(voice)
         if self.error:
             raise self.error
         return np.zeros(10, dtype=np.int16), 22050
@@ -143,9 +145,16 @@ class FakePlayer:
     def __init__(self):
         self.played = []
         self.stopped = 0
+        self.waited = 0
+        self.during_wait = None   # läuft, während "abgespielt" wird
 
     def play(self, audio, sample_rate):
         self.played.append(sample_rate)
+
+    def wait(self):
+        self.waited += 1
+        if self.during_wait is not None:
+            self.during_wait()
 
     def stop(self):
         self.stopped += 1
@@ -186,19 +195,69 @@ class VoiceOutputTest(unittest.TestCase):
         output = speech.VoiceOutput(FakeSynthesizer(), player)
 
         class StoppingSynthesizer(FakeSynthesizer):
-            def synthesize(self, text):
+            def synthesize(self, text, voice=None):
                 output.stop()   # Escape kommt, während die Stimme noch rechnet
-                return super().synthesize(text)
+                return super().synthesize(text, voice)
 
         output._synthesizer = StoppingSynthesizer()
         output.speak("Hallo")
         self.assertEqual(player.played, [])
+
+    def test_voice_for_one_text_is_passed_on(self):
+        synthesizer = FakeSynthesizer()
+        probe = speech.Voice("de_DE-thorsten-high")
+        speech.VoiceOutput(synthesizer, FakePlayer()).speak("Probe", probe)
+        self.assertEqual(synthesizer.voices, [probe])
 
     def test_synthesis_error_is_only_logged(self):
         player = FakePlayer()
         with self.assertLogs(speech.log, "ERROR"):
             speech.VoiceOutput(FakeSynthesizer(RuntimeError("kaputt")), player).speak("Hallo")
         self.assertEqual(player.played, [])
+
+    def test_reports_start_and_end_of_speaking(self):
+        changes, player = [], FakePlayer()
+        output = speech.VoiceOutput(FakeSynthesizer(), player, changes.append)
+        player.during_wait = lambda: self.assertEqual(changes, [True])   # spielt noch
+        output.speak("Hallo")
+        self.assertEqual(player.waited, 1)
+        self.assertEqual(changes, [True, False])
+
+    def test_stop_reports_end_once(self):
+        changes, player = [], FakePlayer()
+        output = speech.VoiceOutput(FakeSynthesizer(), player, changes.append)
+        player.during_wait = output.stop   # Stopp-Knopf mitten im Vorlesen
+        output.speak("Hallo")
+        output.stop()   # nochmal: nichts Neues zu melden
+        self.assertEqual(changes, [True, False])
+
+    def test_newer_text_keeps_speaking_state(self):
+        changes, player = [], FakePlayer()
+        output = speech.VoiceOutput(FakeSynthesizer(), player, changes.append)
+        texts = iter(["Zweiter Text"])
+        # während der erste Text spielt, kommt der nächste - erst dessen Ende zählt
+        player.during_wait = lambda: output.speak(next(texts, ""))
+        output.speak("Erster Text")
+        self.assertEqual(player.played, [22050, 22050])
+        self.assertEqual(changes[0], True)
+        self.assertEqual(changes.count(True), 1)
+
+    def test_synthesis_error_reports_end(self):
+        changes = []
+        with self.assertLogs(speech.log, "ERROR"):
+            speech.VoiceOutput(FakeSynthesizer(RuntimeError("kaputt")), FakePlayer(), changes.append).speak("Hallo")
+        self.assertEqual(changes, [True, False])
+
+    def test_empty_text_reports_nothing(self):
+        changes = []
+        speech.VoiceOutput(FakeSynthesizer(), FakePlayer(), changes.append).speak(" ** ")
+        self.assertEqual(changes, [])
+
+    def test_broken_listener_does_not_stop_speaking(self):
+        player = FakePlayer()
+        with self.assertLogs(speech.log, "ERROR"):
+            speech.VoiceOutput(FakeSynthesizer(), player, mock.Mock(side_effect=RuntimeError)).speak("Hallo")
+        self.assertEqual(player.played, [22050])
 
 
 class FallbackSynthesizerTest(unittest.TestCase):
@@ -224,6 +283,7 @@ class PiperSynthesizerTest(unittest.TestCase):
         self.voice_dir = Path(tmp.name) / "piper"
         self.voice = mock.Mock()
         self.voice.config.sample_rate = 22050
+        self.voice.config.speaker_id_map = {"neutral": 4, "whisper": 7}
         self.voice.synthesize.return_value = [mock.Mock(audio_int16_array=np.ones(3, dtype=np.int16)),
                                               mock.Mock(audio_int16_array=np.ones(2, dtype=np.int16))]
         for name, attribute, value in (("download", "piper.download_voices.download_voice", None),
@@ -239,6 +299,34 @@ class PiperSynthesizerTest(unittest.TestCase):
         self.download.assert_called_once_with("de_DE-thorsten-medium", self.voice_dir)
         self.load.assert_called_once_with(self.voice_dir / "de_DE-thorsten-medium.onnx")
         self.assertEqual((len(audio), rate), (5, 22050))
+
+    def test_speaker_and_speed_go_to_piper(self):
+        voice = speech.Voice("de_DE-thorsten_emotional-medium", "whisper", 0.85)
+        speech.PiperSynthesizer(voice, self.voice_dir).synthesize("Hallo")
+        synthesis = self.voice.synthesize.call_args.args[1]
+        self.assertEqual((synthesis.speaker_id, synthesis.length_scale), (7, 0.85))
+
+    def test_unknown_speaker_falls_back_to_default(self):
+        voice = speech.Voice("de_DE-thorsten_emotional-medium", "laut")
+        with self.assertLogs(speech.log, "WARNING"):
+            speech.PiperSynthesizer(voice, self.voice_dir).synthesize("Hallo")
+        self.assertIsNone(self.voice.synthesize.call_args.args[1].speaker_id)
+
+    def test_changed_setting_loads_the_other_voice(self):
+        chosen = [speech.Voice("de_DE-thorsten-medium")]
+        synthesizer = speech.PiperSynthesizer(lambda: chosen[0], self.voice_dir)
+        synthesizer.synthesize("eins")
+        synthesizer.synthesize("zwei")
+        chosen[0] = speech.Voice("de_DE-thorsten-high")
+        synthesizer.synthesize("drei")
+        self.assertEqual([call.args[0] for call in self.load.call_args_list],
+                         [self.voice_dir / "de_DE-thorsten-medium.onnx", self.voice_dir / "de_DE-thorsten-high.onnx"])
+
+    def test_preview_voice_does_not_change_the_setting(self):
+        synthesizer = speech.PiperSynthesizer("de_DE-thorsten-medium", self.voice_dir)
+        synthesizer.synthesize("Probe", speech.Voice("de_DE-thorsten-high"))
+        synthesizer.synthesize("Antwort")
+        self.assertEqual(self.load.call_args.args[0], self.voice_dir / "de_DE-thorsten-medium.onnx")
 
     def test_existing_voice_is_not_downloaded(self):
         self.voice_dir.mkdir()
@@ -284,12 +372,14 @@ class SapiSynthesizerTest(unittest.TestCase):
 
 
 class AudioPlayerTest(unittest.TestCase):
-    def test_play_and_stop(self):
-        with mock.patch("sounddevice.play") as play, mock.patch("sounddevice.stop") as stop:
+    def test_play_wait_and_stop(self):
+        with mock.patch("sounddevice.play") as play, mock.patch("sounddevice.wait") as wait,                 mock.patch("sounddevice.stop") as stop:
             player = speech.AudioPlayer()
             player.play("audio", 22050)
+            player.wait()
             player.stop()
         play.assert_called_once_with("audio", 22050)
+        wait.assert_called_once()
         stop.assert_called_once()
 
 

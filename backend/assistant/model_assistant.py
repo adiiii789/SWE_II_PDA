@@ -13,22 +13,24 @@ import datetime
 import json
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 
 from backend.assistant.base import AssistantReply, ModelSelection
-from backend.assistant.commands import COMMANDS
+from backend.assistant.commands import COMMANDS, MORNING_BRIEFING, morning_briefing
+from backend.assistant.live_view import LiveView
+from backend.assistant.tool_activity import tool_activity
 from backend.assistant.llm import ChatMessage, LanguageModelError, SelectableLanguageModel, ToolCall
 from backend.assistant.settings import CONFIRMED_TOOLS, SETTINGS_KEYS, AssistantSettings, is_internal_tool
-from backend.assistant.tools import Attachment, ToolProvider, ToolResult
+from backend.assistant.tools import Attachment, ToolProvider, ToolResult, ToolSpec
 from backend.config import APP_NAME
 from backend.preferences import PreferenceStore
-from backend.views import TemplateView
+from backend.views import TemplateView, View
 
 log = logging.getLogger(__name__)
 
 PROVIDER_PREFERENCE = "model_provider"
-MODEL_PREFERENCES = frozenset({"ollama_model", "gemini_model", PROVIDER_PREFERENCE})
+MODEL_PREFERENCES = frozenset({"ollama_model", "gemini_model", "claude_model", PROVIDER_PREFERENCE})
 MAX_TOOL_RESULT_CHARS = 8000   # schützt das Kontextfenster kleiner Modelle
 
 # Länge, Sprache, Ton, Emojis usw. legt der Nutzer im Popup fest (backend/assistant/settings.py).
@@ -66,7 +68,8 @@ class ModelAssistant:
 
     def __init__(self, model: SelectableLanguageModel, tools: ToolProvider, preferences: PreferenceStore,
                  instructions: str = "", max_tool_rounds: int = 5, max_history: int = 30,
-                 clock: Callable[[], datetime.datetime] = datetime.datetime.now):
+                 clock: Callable[[], datetime.datetime] = datetime.datetime.now,
+                 live_view: LiveView | None = None, on_tool: Callable[[dict], None] | None = None):
         self.model = model
         self.tools = tools
         self.preferences = preferences
@@ -75,6 +78,8 @@ class ModelAssistant:
         self.max_tool_rounds = max_tool_rounds
         self.max_history = max_history
         self.clock = clock
+        self.live_view = live_view or LiveView()   # Anzeige oben aktuell halten (live_view.py)
+        self.on_tool = on_tool   # meldet laufende Werkzeugaufrufe ans Popup (tool_activity.py)
         self.history: list[ChatMessage] = []
         self._proposed: set[str] = set()   # riskante Aufrufe, zu denen das Modell gerade nachfragt
         self._approved: set[str] = set()   # davon die, denen der Nutzer zugestimmt hat
@@ -85,6 +90,13 @@ class ModelAssistant:
         self._proposed.clear()
         self._approved.clear()
 
+    def restore_conversation(self, messages: Sequence[tuple[str, str]]) -> None:
+        """Gespeichertes Gespräch fortsetzen (backend/chat_history.py): nur Text, ohne Werkzeugaufrufe."""
+        self.new_conversation()
+        self.history = [ChatMessage(role, text) for role, text in messages
+                        if role in ("user", "assistant") and text.strip()]
+        self._trim_history()
+
     # --- Assistant -------------------------------------------------------------------
     def reply(self, message: str) -> AssistantReply:
         command = message.strip().lower()
@@ -92,6 +104,8 @@ class ModelAssistant:
             self.new_conversation()
         if command == "hilfe":
             return model_help_reply(self.model_commands)
+        if command == MORNING_BRIEFING:
+            return morning_briefing(self.preferences, self.tools, self.clock())
         if command in COMMANDS:
             return COMMANDS[command][1]()
         if command == "modelle":
@@ -117,7 +131,7 @@ class ModelAssistant:
             del self.history[start:]   # misslungene Runde nicht im Verlauf behalten
             return AssistantReply(f"Fehler von {self.provider} ({self.model.name}): {error}")
         self._trim_history()
-        return AssistantReply(text, _tool_view(tool_log, self.settings), _attachments(tool_log))
+        return AssistantReply(text, self._tool_view(tool_log), _attachments(tool_log))
 
     # --- ProactiveAssistant ------------------------------------------------------------
     def announce(self, instruction: str) -> str | None:
@@ -153,10 +167,26 @@ class ModelAssistant:
             return None
         return response.message.content.strip() or None
 
-    def _run(self, tool_log: list[tuple[ToolCall, ToolResult]]) -> str:
+    def _tool_view(self, tool_log: list[tuple[ToolCall, ToolResult]]) -> View | None:
+        """Anzeige oben: Liefert ein Werkzeug eine eigene Ansicht (z. B. Reiseplan mit Karte), gilt die
+        letzte davon. Sonst Termine, Aufgaben und Mails grafisch - nur für Gruppen, deren Einstellung
+        "Anzeige oben" an ist. Nach Änderungen lädt sie die gemerkten Abfragen neu (live_view.py)."""
+        done = [(call, result) for call, result in tool_log if result.content != CONFIRM_REQUEST]
+        live = self.live_view.after_round(done, self.tools, self.settings, self.clock())
+        own = [result.view for _, result in done if result.view is not None]
+        return own[-1] if own else live
+
+    def refresh_view(self) -> TemplateView | None:
+        """Anzeige oben mit frischen Daten (ohne Sprachmodell); None, wenn es nichts zu aktualisieren gibt."""
+        return self.live_view.refresh(self.tools, self.settings, self.clock())
+
+    def _offered_tools(self) -> list[ToolSpec]:
         # Im Popup abgeschaltete und interne Werkzeuge bekommt das Modell gar nicht erst zu sehen.
-        tools = [tool for tool in self.tools.list_tools()
-                 if not is_internal_tool(tool.name) and self.settings.tool_enabled(tool.name)]
+        return [tool for tool in self.tools.list_tools()
+                if not is_internal_tool(tool.name) and self.settings.tool_enabled(tool.name)]
+
+    def _run(self, tool_log: list[tuple[ToolCall, ToolResult]]) -> str:
+        tools = self._offered_tools()
         system = self._system_message([tool.name for tool in tools])
         for round_ in range(self.max_tool_rounds + 1):
             # In der letzten Runde keine Werkzeuge mehr anbieten: Das Modell muss antworten.
@@ -172,7 +202,24 @@ class ModelAssistant:
                 self.history.append(ChatMessage("tool", content, tool_name=call.name, tool_call_id=call.id))
         return "Ich habe zu viele Werkzeuge nacheinander aufgerufen und breche ab. Versuch es bitte genauer."
 
+    def _report(self, activity: dict) -> None:
+        if self.on_tool is None:
+            return
+        try:
+            self.on_tool(activity)
+        except Exception:   # die Anzeige darf den Werkzeugaufruf nie stören
+            log.exception("Werkzeug-Meldung fehlgeschlagen")
+
     def _call_tool(self, call: ToolCall) -> ToolResult:
+        """Jeder Werkzeugaufruf aller Anbieter läuft hier durch (Claude über seinen Rückruf) - deshalb
+        wird auch hier ans Popup gemeldet, welches Werkzeug gerade läuft."""
+        group = self.settings.group_of(call.name).title
+        self._report(tool_activity("start", call.name, group))
+        result = self._execute_tool(call)
+        self._report(tool_activity("end", call.name, group, result.is_error))
+        return result
+
+    def _execute_tool(self, call: ToolCall) -> ToolResult:
         log.info("Werkzeug %s(%s)", call.name, call.arguments)
         if is_internal_tool(call.name):
             return ToolResult(f"Unbekanntes Werkzeug: {call.name!r}", is_error=True)
@@ -275,22 +322,8 @@ def model_select_reply(selection: ModelSelection, name: str) -> AssistantReply:
     return AssistantReply(f"Ich nutze jetzt {selection.current_model()}.")
 
 
-def _tool_view(tool_log: list[tuple[ToolCall, ToolResult]], settings: AssistantSettings) -> TemplateView | None:
-    """Tabelle der Aufrufe - nur Werkzeuge, deren Einstellung "Tabelle oben" nicht aus ist."""
-    rows = [[call.name, json.dumps(call.arguments, ensure_ascii=False),
-             ("Fehler: " if result.is_error else "") + _shorten(result.content, limit)]
-            for call, result in tool_log if (limit := settings.view_limit(call.name)) is not None]
-    if not rows:
-        return None
-    return TemplateView("default", {"title": "Verwendete Werkzeuge",
-                                    "columns": ["Werkzeug", "Argumente", "Ergebnis"], "rows": rows})
-
-
 def _attachments(tool_log: list[tuple[ToolCall, ToolResult]]) -> tuple[Attachment, ...]:
     """Alle mitgelieferten Dateien der Runde, jede nur einmal (z. B. read_email + read_attachment)."""
     unique = {attachment.uri: attachment for _, result in tool_log for attachment in result.attachments}
     return tuple(unique.values())
 
-
-def _shorten(text: str, limit: int = 300) -> str:
-    return text if len(text) <= limit else text[:limit] + " …"

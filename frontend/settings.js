@@ -12,7 +12,7 @@ const settingsResetButton = document.getElementById("settings-reset");
 const settingsTabs = Array.from(document.querySelectorAll("#settings-tabs button"));
 
 let settingsForm = null;       // letzte Antwort von get_settings()
-let settingsTab = "answer";    // "answer" | "tools" | "proactive"
+let settingsTab = "answer";    // "answer" | "tools" | "proactive" | "voice" | "travel" | "companion" | "keys"
 let resetArmed = false;        // Zurücksetzen braucht einen zweiten Klick
 
 function element(tag, className, text) {
@@ -70,7 +70,7 @@ function buildField(field, value, idPrefix) {
     input.id = id;
     input.min = field.minimum;
     input.max = field.maximum;
-    input.step = 1;
+    input.step = field.step || 1;   // kleiner als 1: Kommazahlen
     input.value = value;
     row.append(label, input);
     read = () => Number(input.value);
@@ -107,12 +107,26 @@ function buildFields(container, fields, values, idPrefix) {
 
 let readSettings = () => ({});
 
+let companionChoice = {models: [], value: "builtin"};   // für das Feld "Figur", siehe openSettings
+
+function companionFields() {
+  return [
+    {key: "shown", kind: "bool", label: "3D-Begleiter anzeigen"},
+    {key: "model", kind: "choice", label: "Figur",
+      help: "Modelle aus dem Ordner frontend/models. Anpassen lässt sich jedes über eine gleichnamige .json-Datei.",
+      choices: [...companionChoice.models.map(model => ({value: model.id, label: model.title})),
+        {value: "builtin", label: "Eingebaute Figur"}]},
+    {key: "side", kind: "choice", label: "Position", help: "Auf welcher Seite des Fensters die Figur steht.",
+      choices: [{value: "left", label: "Links vom Fenster"}, {value: "right", label: "Rechts vom Fenster"}]},
+  ];
+}
+
 function renderSettings() {
   // nicht replaceChildren(): das Chromium von Qt 5 kennt es noch nicht
   while (settingsBody.firstChild) settingsBody.removeChild(settingsBody.firstChild);
   resetArmed = false;
   updateResetButton();
-  const {answer, tools, proactive} = settingsForm;
+  const {answer, tools, proactive, voice, travel} = settingsForm;
 
   const answerSection = element("section", "settings-section");
   answerSection.dataset.tab = "answer";
@@ -133,9 +147,47 @@ function renderSettings() {
     "Wann sich der PDA von selbst meldet. Gilt ab der nächsten Prüfung."));
   const proactiveReaders = buildGroups(proactiveSection, proactive, "proactive");
 
-  settingsBody.append(answerSection, toolSection, proactiveSection);
+  // Stimme (backend/voice_settings.py): Probe mit den Werten im Formular, noch ohne zu speichern
+  const voiceSection = element("section", "settings-section");
+  voiceSection.dataset.tab = "voice";
+  voiceSection.appendChild(element("p", "settings-intro",
+    "Mit welcher Stimme der Assistent vorliest. Eine neue Stimme lädt beim ersten Vorlesen einmal herunter."));
+  const readVoice = buildFields(voiceSection, voice.fields, voice.values, "voice");
+  const previewRow = voiceSection.appendChild(element("div", "setting"));
+  const previewButton = previewRow.appendChild(element("button", "", "Probe anhören"));
+  previewButton.type = "button";
+  previewButton.disabled = !speech.output;
+  if (!speech.output) previewRow.appendChild(element("div", "setting-help", "Sprachausgabe ist nicht verfügbar."));
+  previewButton.addEventListener("click", () => previewVoice(readVoice()));
+
+  // Reise-Assistent (backend/assistant/skills/travel/settings.py)
+  const travelSection = element("section", "settings-section");
+  travelSection.dataset.tab = "travel";
+  travelSection.appendChild(element("p", "settings-intro",
+    "Reise-Assistent: wie er Verkehrsmittel abwägt, an die Abfahrt erinnert und den Heimweg zeigt. Gilt ab dem nächsten Plan."));
+  const travelReaders = buildGroups(travelSection, travel || [], "travel");
+
+  // Begleiter: nur im Browser gespeichert (appearance.js), deshalb nicht im Schema von get_settings()
+  const companionSection = element("section", "settings-section");
+  companionSection.dataset.tab = "companion";
+  companionSection.appendChild(element("p", "settings-intro",
+    "Die 3D-Figur neben dem Fenster. Sie zeigt mit Augen und Licht, ob der Assistent zuhört, nachdenkt oder spricht."));
+  const readCompanion = buildFields(companionSection, companionFields(),
+    {shown: Appearance.companionShown, side: Appearance.companionSide, model: companionChoice.value}, "companion");
+
+  // Zugangsdaten (backend/api_keys.py): Werte kommen nie zurück ins Popup
+  const keySection = element("section", "settings-section");
+  keySection.dataset.tab = "keys";
+  keySection.appendChild(element("p", "settings-intro",
+    "API-Keys und Passwörter - gespeichert nur lokal in der .env. Gespeicherte Werte zeigt EVE hier nie an; " +
+    "leer lassen = unverändert. Gilt ab der nächsten Anfrage (die Reise-Erinnerung ab dem nächsten Start)."));
+  const readKeys = buildKeys(keySection, settingsForm.keys || []);
+
+  settingsBody.append(answerSection, toolSection, proactiveSection, voiceSection, travelSection, companionSection,
+    keySection);
   const readAll = readers => Object.fromEntries(Object.entries(readers).map(([id, read]) => [id, read()]));
-  readSettings = () => ({answer: readAnswer(), tools: readAll(toolReaders), proactive: readAll(proactiveReaders)});
+  readSettings = () => ({answer: readAnswer(), tools: readAll(toolReaders), proactive: readAll(proactiveReaders),
+    voice: readVoice(), travel: readAll(travelReaders), keys: readKeys(), companion: readCompanion()});
   showSettingsTab(settingsTab);
 }
 
@@ -161,6 +213,58 @@ function buildGroups(container, groups, idPrefix) {
   return readers;
 }
 
+// Zugangsdaten (backend/api_keys.py): Das Backend schickt nur, ob ein Key gesetzt ist und woher -
+// nie den Wert. Gibt eine Funktion zurück, die nur die Änderungen liest: {NAME: neuer Wert, "" = löschen}.
+function buildKeys(container, keys) {
+  const fields = [];
+  let details = null;
+  for (const key of keys) {
+    if (!details || details.dataset.group !== key.group) {
+      details = element("details", "settings-group");
+      details.dataset.group = key.group;
+      details.open = true;
+      details.appendChild(element("summary", "", key.group));
+      container.appendChild(details);
+    }
+    const id = `key-${key.name}`;
+    const row = element("div", "setting setting-key");
+    row.dataset.key = key.name;
+    const label = element("label", "setting-label", key.label);
+    label.htmlFor = id;
+    const state = key.source === "env" ? ["aus Umgebungsvariable", "ok"] : key.set ? ["gespeichert", "ok"]
+      : ["fehlt", "missing"];
+    label.appendChild(element("span", `settings-badge ${state[1]}`, state[0]));
+    const input = element("input");
+    input.type = "password";
+    input.id = id;
+    input.autocomplete = "new-password";   // kein Ausfüllen durch den Browser
+    input.spellcheck = false;
+    input.disabled = key.source === "env";
+    input.placeholder = key.source === "env" ? `über ${key.name} gesetzt` : key.set ? "neuer Wert ersetzt den alten" : key.name;
+    row.append(label, input);
+    let remove = null;
+    if (key.source === "file") {
+      const option = element("label", "setting-option");
+      remove = element("input");
+      remove.type = "checkbox";
+      remove.addEventListener("change", () => { input.disabled = remove.checked; });
+      option.append(remove, document.createTextNode("löschen"));
+      row.appendChild(option);
+    }
+    if (key.help) row.appendChild(element("div", "setting-help", key.help));
+    details.appendChild(row);
+    fields.push({name: key.name, input, remove});
+  }
+  return () => {
+    const changes = {};
+    for (const {name, input, remove} of fields) {
+      if (remove && remove.checked) changes[name] = "";
+      else if (!input.disabled && input.value.trim()) changes[name] = input.value;
+    }
+    return changes;
+  };
+}
+
 function showSettingsTab(tab) {
   settingsTab = tab;
   for (const button of settingsTabs) button.classList.toggle("active", button.dataset.tab === tab);
@@ -177,9 +281,20 @@ async function openSettings() {
   settingsButton.classList.add("active");
   setSettingsStatus("lädt …");
   try {
-    settingsForm = await get_settings();
+    const [form, models, current] = await Promise.all([get_settings(), loadCompanionModels(), currentCompanionModel()]);
+    settingsForm = form;
+    companionChoice = {models: models.models, value: current};
     renderSettings();
     setSettingsStatus("");
+  } catch (error) {
+    setSettingsStatus(error.message, true);
+  }
+}
+
+async function previewVoice(values) {
+  setSettingsStatus("Probe läuft … (eine neue Stimme lädt erst herunter)");
+  try {
+    await preview_voice(values);
   } catch (error) {
     setSettingsStatus(error.message, true);
   }
@@ -194,7 +309,13 @@ function closeSettings() {
 async function saveSettings() {
   settingsSaveButton.disabled = true;
   try {
-    settingsForm = await save_settings(readSettings());
+    const {companion, ...values} = readSettings();
+    settingsForm = await save_settings(values);
+    Appearance.applyCompanion(companion.shown ? companion.side : "off");
+    if (companion.model !== companionChoice.value) {
+      companionChoice.value = companion.model;
+      chooseCompanionModel(companion.model);
+    }
     closeSettings();
     addMessage("Einstellungen gespeichert - sie gelten ab sofort.", "assistant");
   } catch (error) {
@@ -217,6 +338,7 @@ async function resetSettings() {
   }
   try {
     settingsForm = await reset_settings();
+    Appearance.applyCompanion("left");
     renderSettings();
     setSettingsStatus("Standardwerte wiederhergestellt.");
   } catch (error) {

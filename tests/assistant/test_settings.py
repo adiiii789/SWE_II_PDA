@@ -52,7 +52,16 @@ class SettingTest(unittest.TestCase):
     def test_schema_for_frontend(self):
         data = Setting("n", "Anzahl", "number", 3, minimum=1, maximum=9, help="Hilfe").to_dict()
         self.assertEqual(data, {"key": "n", "label": "Anzahl", "kind": "number", "default": 3, "help": "Hilfe",
-                                "minimum": 1, "maximum": 9})
+                                "minimum": 1, "maximum": 9, "step": 1})
+
+    def test_decimal_numbers_with_small_step(self):
+        setting = Setting("f", "Faktor", "number", 1.5, minimum=1, maximum=5, step=0.1)
+        self.assertEqual(setting.clean(2.345), 2.35)
+        self.assertEqual(setting.clean(2), 2.0)
+        self.assertEqual(setting.to_dict()["step"], 0.1)
+        for value in (0.5, True, "2"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                setting.clean(value)
 
     def test_defaults_are_valid(self):
         for setting in (*ANSWER_SETTINGS, *(s for group in TOOL_GROUPS for s in group.settings)):
@@ -84,15 +93,23 @@ class ValuesTest(unittest.TestCase):
         settings = AssistantSettings(MemoryStore())
         group = settings.group_of("get_weather")
         self.assertEqual((group.id, group.title, group.tools), ("tool:get_weather", "get_weather", ("get_weather",)))
-        settings.save(tools={"tool:get_weather": {"view": "aus", "notes": "Temperatur fett"}})
-        self.assertIsNone(settings.view_limit("get_weather"))
+        settings.save(tools={"tool:get_weather": {"notes": "Temperatur fett"}})
+        self.assertFalse(settings.view_shown("get_weather"))   # keine grafische Ansicht für fremde Werkzeuge
         self.assertEqual(settings.tool_values("get_weather")["notes"], "Temperatur fett")
 
-    def test_view_limit(self):
+    def test_view_shown_for_visual_groups(self):
         settings = AssistantSettings(MemoryStore())
-        self.assertEqual(settings.view_limit("calculate"), 300)
-        settings.save(tools={"basics": {"view": "voll"}})
-        self.assertEqual(settings.view_limit("calculate"), 8000)
+        self.assertTrue(settings.view_shown("list_tasks"))
+        self.assertFalse(settings.view_shown("calculate"))
+        settings.save(tools={"tasks": {"view": "aus"}})
+        self.assertFalse(settings.view_shown("list_tasks"))
+
+    def test_old_table_values_fall_back(self):
+        store = MemoryStore()
+        store.set(TOOLS_KEY, {"mail": {"view": "voll"}, "calendar": {"view": "aus"}})
+        settings = AssistantSettings(store)
+        self.assertTrue(settings.view_shown("list_emails"))
+        self.assertFalse(settings.view_shown("list_calendar_events"))
 
 
 class SaveTest(unittest.TestCase):
@@ -184,12 +201,13 @@ class FormTest(unittest.TestCase):
         form = AssistantSettings(MemoryStore()).form(TOOLS)
         self.assertEqual([field["key"] for field in form["answer"]["fields"]], [s.key for s in ANSWER_SETTINGS])
         groups = {group["id"]: group for group in form["tools"]}
-        self.assertEqual(list(groups), ["mail", "calendar", "tasks", "basics", "tool:get_weather"])
+        self.assertEqual(list(groups), ["mail", "calendar", "tasks", "basics", "travel", "weather_stocks",
+                                       "tool:get_weather"])
         self.assertTrue(groups["mail"]["available"])
         self.assertIn("max", [field["key"] for field in groups["mail"]["fields"]])
         weather = groups["tool:get_weather"]
         self.assertEqual(weather["description"], "Wetter von einem neuen Server")
-        self.assertEqual([field["key"] for field in weather["fields"]], ["enabled", "detail", "view", "notes"])
+        self.assertEqual([field["key"] for field in weather["fields"]], ["enabled", "detail", "notes"])
 
     def test_known_group_without_tools_is_marked_unavailable(self):
         groups = {group["id"]: group for group in AssistantSettings(MemoryStore()).form([])["tools"]}
@@ -206,3 +224,22 @@ class FormTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class VisualHintTest(unittest.TestCase):
+    """Kalender, Aufgaben und Mails sieht der Nutzer grafisch - das Modell soll nur zusammenfassen."""
+
+    def instructions(self, tools=None):
+        settings = AssistantSettings(MemoryStore())
+        if tools:
+            settings.save(None, tools)
+        return settings.instructions(["list_tasks", "get_current_time"])
+
+    def test_hint_for_visual_group_only(self):
+        text = self.instructions()
+        self.assertEqual(text.count("grafisch"), 1)
+        self.assertIn("Google Tasks:", text.split("Die Liste sieht der Nutzer")[0].splitlines()[-1])
+
+    def test_no_hint_when_view_off_or_full_detail_wanted(self):
+        self.assertNotIn("grafisch", self.instructions({"tasks": {"view": "aus"}}))
+        self.assertNotIn("grafisch", self.instructions({"tasks": {"detail": "vollstaendig"}}))

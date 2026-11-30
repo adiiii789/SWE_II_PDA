@@ -39,8 +39,8 @@ deckt drei Aufgabenbereiche ab, im Code **Fähigkeiten** (Skills) genannt:
 
 | Fähigkeit | Wofür | Integrationen |
 |---|---|---|
-| `morning` | kurzes Briefing über den Tag | Google Calendar, OpenWeather, Aktien-API, Musik |
-| `travel` | wie komme ich zum nächsten Termin? | Google Calendar, Google Routes, Tankerkönig |
+| `morning` | kurzes Briefing über den Tag | Google Calendar, Open-Meteo, Aktien-API, Musik – Kalender, Wetter und Börse über MCP-Werkzeuge (`watch_calendar_events`, `watch_morning_weather`, `watch_stock_quotes`) |
+| `travel` | wie komme ich zum nächsten Termin? | Google Calendar, openrouteservice, DB Timetables, Tankerkönig |
 | `organization` („Assistant²“) | Nachrichten verfassen, Tag organisieren | Google Calendar, Gmail, Google Keep |
 
 **Warum ein Assistent statt drei?** Präferenzen, Gesprächsverlauf und Rückfragen gehören zu einer
@@ -53,10 +53,11 @@ Integrationen sind **noch nicht umgesetzt**. Jede Anforderung hat einen festen P
 
 | Anforderung | Wo im Code | Stand |
 |---|---|---|
-| Fähigkeiten (morning, travel, organization) | `backend/assistant/skills/` – je ein `Skill` mit Integrationen und Anweisungen | `Skill`-Typ und Liste `SKILLS`, noch leer |
-| Integrationen (Calendar, Wetter, Gmail …) | `backend/integrations/` – je ein `ToolProvider`, gebündelt per `CompositeToolProvider` | Ort, Konvention und Sammel-Provider |
+| Fähigkeiten (morning, travel, organization) | `backend/assistant/skills/` – je ein `Skill` mit Integrationen, Anweisungen und optionalem Auslöser | travel fertig (`skills/travel/`), morning und organization offen |
+| Integrationen (Calendar, Wetter, Gmail …) | `backend/integrations/` – Clients für externe Dienste, als Werkzeuge über die Fähigkeiten | Google Calendar, openrouteservice, DB Timetables, Tankerkönig |
 | MCP-Server als Werkzeuge | `MCPToolProvider` in `backend/integrations/mcp_client.py`, Liste in `mcp_servers.json` | fertig (stdio), eigener Server `mcp_servers/pda_server.py` |
 | Google Gemini | `GeminiModel` in `backend/assistant/gemini.py`, `GeminiAssistant` in `gemini_assistant.py` | fertig, Modellwahl im Popup |
+| Claude (Abo) | `ClaudeCodeModel` in `backend/assistant/claude_code.py`, `ClaudeCodeAssistant` in `claude_code_assistant.py` | fertig, optional (`requirements-claude.txt`) |
 | Autonom (z. B. Briefing ohne Eingabe) | `backend/proactive.py`: Anlass → Modell formuliert Meldung → Chat, Systembenachrichtigung, Vorlesen; `api.proactive_message(name)` | proaktive Meldung fertig (Popup öffnet sich von selbst), Test-Makro Strg+Alt+P / Tray-Menü; echte Auslöser offen |
 | Kontextwissen, Präferenzen per UI | Speicher: `backend/preferences.py`; Einstellungen (Antworten, Werkzeuge): `backend/assistant/settings.py`, Formular `frontend/settings.js` | Antwort- und Werkzeug-Einstellungen fertig; Kontextwissen (Wohnort …) noch ohne UI |
 | Sprachliche Ein- und Ausgabe | `SpeechInput` / `SpeechOutput` in `backend/speech.py` (faster-whisper, Piper bzw. Windows-Stimme) | fertig, Mikrofon-Knopf im Chat |
@@ -73,19 +74,26 @@ Die Konventionen für Fähigkeiten und Integrationen stehen jeweils in der `__in
 ```
 main.py                       Einstiegspunkt – startet das Programm
 mcp_servers.json              MCP-Server, deren Werkzeuge der Assistent nutzt
+.env.example                  Vorlage für .env: API-Keys und Zugangsdaten (.env wird nicht eingecheckt)
 mcp_servers/                  eigene MCP-Server (eigene Prozesse, nicht Teil von backend/)
   pda_server.py               Server mit offiziellem SDK: Uhrzeit, Rechnen, E-Mail senden und lesen
   basic_tools.py              Uhrzeit und Rechnen (ohne Abhängigkeiten)
   mailer.py                   E-Mail per SMTP, nur an freigegebene Empfänger
   inbox.py                    E-Mail und Anhänge lesen per IMAP, nur lesend
+  morning_sources.py          Wetter (Open-Meteo) und Börse (Alpha Vantage) für Werkzeuge und Morning-Briefing
   file_text.py                Text aus PDF, Word, Excel, PowerPoint, HTML, Textdateien
-  .env.example                Vorlage für die Mail-Einstellungen (.env wird nicht eingecheckt)
   demo_server.py              Server ohne SDK: zeigt das Protokoll, Gegenpart in den Tests
 
 frontend/                     FRONTEND: läuft im Browser (HTML/CSS/JS)
   popup.html/.css/.js         Popup: Anzeige oben, Chat unten
   settings.js                 ⚙ Einstellungen: Formular, allein aus dem Schema von get_settings()
-  theme.css                   gemeinsame Farben
+  chats.js                    gespeicherte Chats: Liste, fortsetzen, neu, löschen (list_chats/open_chat …)
+  avatar.js                   animierter, runder Avatar (Canvas) – zeigt Bereit/Denkt/Hört zu/Spricht
+  appearance.js               Designs (Farbschemata) und Avatar-Stil, Auswahl über den Design-Knopf
+  proactive_alert.js/.css     große Einblendung bei proaktiven Meldungen, je Design eigener Auftritt
+  loading_screen.js/.css      Ladebildschirm beim Start, hängt am echten Stand aus backend/startup.py
+  loading_scenes.js           je Design eine gezeichnete Szene für den Ladebildschirm
+  theme.css                   gemeinsame Farben (Standard-Design "Nacht")
   templates/
     default.html.j2           Standard-Template (Titel, Text, Tabelle) – weitere *.html.j2 möglich
     view.css                  gemeinsames Layout der Ansichten
@@ -95,23 +103,37 @@ backend/                      BACKEND: läuft in Python
   events.py                   ← Ereignisse vom Backend ans Frontend (Push)
   presenter.py                Antwort des Assistenten → {"text", "html", "attachments"}; push() für autonome Nachrichten
   proactive.py                proaktive Meldungen: Anlässe, Meldung formulieren, an Chat + Benachrichtigung
+  startup.py                  Hochfahren im Hintergrund: Einstellungen, Assistent/Werkzeuge, Modell vorladen
   attachments.py              Dateien im Chat (z. B. Mail-Anhänge): öffnen, speichern
   config.py                   alle Einstellungen
+  api_keys.py                 API-Keys und Passwörter in der .env: lesen, im Popup setzen (ohne Werte ans Frontend)
   views.py                    Ansicht-Anfragen: TemplateView oder HtmlView
   rendering.py                macht aus einer Anfrage HTML (Jinja2 bzw. eigenes HTML)
   preferences.py              Kontextwissen, persönliche Präferenzen (JsonPreferenceStore)
+  chat_history.py             gespeicherte Chats: laufender Chat + Archiv (eine JSON-Datei je Chat)
   speech.py                   Spracheingabe (faster-whisper) und -ausgabe (Piper/Windows-Stimme)
+  voice_settings.py           Einstellungen → Stimme: Piper-Stimme, Sprecher und Tempo
   assistant/                  Fachlogik: Assistent hinter dem Chat
     base.py                   Assistant-Protokoll, AssistantReply, ModelSelection
     commands.py               CommandAssistant (feste Befehle, auch im KI-Assistenten gültig)
     llm.py                    LanguageModel-Protokoll
     gemini.py                 GeminiModel: LanguageModel über die HTTPS-API von Google Gemini
     gemini_assistant.py       GeminiAssistant: Verlauf + Tool-Calling-Schleife
+    claude_code.py            ClaudeCodeModel: Claude über die Claude-Code-Anmeldung (claude-agent-sdk)
+    claude_code_assistant.py  ClaudeCodeAssistant: Werkzeuge über _call_tool, Verlauf als Text
     tools.py                  ToolProvider-Protokoll + CompositeToolProvider
     settings.py               Einstellungen aus dem Popup: Schema, Prüfen, Anweisungen fürs Modell
-    skills/                   Fähigkeiten des Assistenten (Skill-Typ, noch keine)
-  integrations/               externe Dienste als ToolProvider
+    skills/                   Fähigkeiten des Assistenten (SKILLS, start_triggers)
+      base.py                 Skill-Typ
+      travel/                 Reise-Assistent: planner, service, view, tools, reminder
+  integrations/               externe Dienste
     mcp_client.py             MCPToolProvider: Werkzeuge eines MCP-Servers (stdio)
+    http.py                   JsonHttp: gemeinsamer HTTP-Client (urllib), IntegrationError
+    google_calendar.py        Termine lesen (OAuth, Desktop-App)
+    geo.py                    Place, Luftlinie
+    openrouteservice.py       Adressen + Routen (Auto, Fahrrad, zu Fuß)
+    db_timetables.py          DB-Fahrplan: Bahnhöfe, Direktverbindungen
+    tankerkoenig.py           Spritpreise
   bridge/                     Verbindung Frontend ↔ Backend (muss nicht angepasst werden)
     function_registry.py      findet die Funktionen aus api.py
     web_bridge.py             Python-Seite der Brücke (QWebChannel)
@@ -122,6 +144,8 @@ backend/                      BACKEND: läuft in Python
     foreground.py             Fenster ohne Klick des Nutzers in den Vordergrund holen (Fokussperre)
     hotkey.py                 globales Tastenkürzel (Test-Makro für proaktive Meldungen)
     popup_window.py           Popup-Fenster + Einfahr-Animation
+    layout.py                 Fenstergröße und Zoom der Oberfläche relativ zum Bildschirm
+    screens.py                bemerkt Bildschirm-Änderungen zur Laufzeit (Beamer, Auflösung, DPI)
     web_view.py               Browser-Ansicht mit angehängter Brücke
 
 tests/                        automatische Tests (pytest), gegliedert wie backend/
@@ -258,9 +282,16 @@ erzeugen, weil die Tests schon eine eigene `QApplication` haben.
 
 - `Qt.Tool | Qt.FramelessWindowHint` zeigt ein Fenster ohne Rahmen. Beim Klick daneben blendet
   es sich aus. Der Klick auf das Symbol wird separat verarbeitet.
-- Die Größe ist ein Anteil des Bildschirms (`POPUP_SIZE_RATIO`). Die Öffnungsanimation endet
-  am Symbol, unterhalb der Menüleiste auf dem Mac und oberhalb der Taskleiste bei der
-  üblichen Windows-Anordnung.
+- Größe und Maßstab sind relativ zum Bildschirm ([layout.py](backend/desktop/layout.py)): Das Popup
+  nimmt einen Anteil der Bildschirmhöhe mit festem Seitenverhältnis ein (gleich auf 4:3, 16:10, 16:9 und
+  Ultrawide), die Seite wird passend gezoomt (`WebView.set_ui_scale`). Die px-Werte im CSS sind damit
+  Entwurfsmaße für 1080p; auf 4K wächst alles mit, auf kleinen Bildschirmen (480p) gilt ein lesbarer
+  Mindest-Zoom und eine Mindestgröße (`POPUP_MIN_CSS_SIZE`), `popup.css` stapelt dann Bedienelemente.
+- Ändern sich die Bildschirme im Betrieb (Beamer angesteckt/dupliziert, Auflösung, Skalierung),
+  meldet [screens.py](backend/desktop/screens.py) das gebündelt, und `adapt_to_screens()` rechnet
+  Zoom, Größe und Lage neu - am Symbol, das danach woanders liegen kann.
+- Die Öffnungsanimation endet am Symbol, unterhalb der Menüleiste auf dem Mac und oberhalb der
+  Taskleiste bei der üblichen Windows-Anordnung.
 - `closeEvent` versteckt das Fenster nur, statt es zu zerstören. Der Chat-Verlauf bleibt dadurch
   erhalten, wenn man das Popup wieder öffnet.
 
@@ -460,6 +491,24 @@ Strg+Alt+P (hotkey.py: RegisterHotKey → WM_HOTKEY)  oder  Tray-Menü „Proakt
                                                 Klick darauf → popup.show_requested
 ```
 
+**Einblendung** (`frontend/proactive_alert.js`): Über Ansicht und Verlauf erscheint ein großes
+Ausrufezeichen, dann wächst die Fläche auf und zeigt Titel und Inhalt der Meldung für 10 Sekunden (ein
+Klick beendet das früher). Danach schrumpft sie auf die Chat-Nachricht, die erst dann sichtbar wird; was
+nicht auf die Fläche passt, liest man dort weiter. Ist das Popup zu, wird sie beim Öffnen nachgeholt. Das
+Aussehen pro Design steht in `proactive_alert.css`; ein neues Design ohne eigenen Abschnitt nimmt
+automatisch die Grundform in seinen Farben.
+
+**Ladebildschirm** (`frontend/loading_screen.js`, `backend/startup.py`): Beim Laden der Seite ruft das
+Frontend `loading_status()` auf. Das startet die Schritte einmalig in einem eigenen Thread (Einstellungen
+lesen, Assistent und MCP-Server starten, Sprachmodell vorladen; Cloud-Modelle brauchen das nicht), jeder
+Fortschritt kommt als Ereignis `startup_progress`. Ein fehlgeschlagener Schritt hält den Start nicht auf,
+der Chat meldet das Problem dann bei der ersten Nachricht. Die Eingabe ist gesperrt, bis das Backend fertig
+ist und die Modellliste steht; die Szene bleibt mindestens 2,5 Sekunden, und nach 12 Sekunden im
+Modell-Schritt lässt sich das Warten überspringen. Beim Programmstart öffnet sich das Popup dafür von
+selbst (`PDA_STARTUP_OPEN_POPUP=0` schaltet das ab). Die Szenen stehen pro Design in `loading_scenes.js`;
+ein Design ohne eigene Szene zeigt die von "Nacht". Gezeichnet wird auf ein einziges Canvas mit höchstens
+20 Bildern pro Sekunde und gar nicht bei geschlossenem Popup, weil dieselbe Seite die Python-Aufrufe abwickelt.
+
 **Fokus:** Windows gibt einem Programm ohne vorherige Aktion des Nutzers keinen Fokus
 (Foreground-Lock). `foreground.py` hängt den
 eigenen Thread deshalb kurz an den Eingabe-Thread des Vordergrundfensters (`AttachThreadInput`)
@@ -493,6 +542,26 @@ der Auslöser nicht im Bridge-Thread läuft.
 - **[theme.css](frontend/theme.css):** Farben als CSS-Variablen. Das Popup bindet die Datei
   ein, und die Templates betten sie in jede Ansicht ein. So steht jede Farbe nur an
   einer Stelle.
+- **[appearance.js](frontend/appearance.js):** weitere Designs überschreiben die Variablen aus
+  `theme.css`: Farbschemata (Graphit, Hell, Wald, Sand, Klassisch) nur die Farben, Stile
+  auch Form, Schatten und Schrift. Die Stile sind in Gruppen sortiert (`THEME_GROUPS`):
+  Modern (Apple, Apple Dunkel, Glas, Clay, Material, 3D, Neumorph), Retro (Gameboy, Win 95,
+  Terminal, Vaporwave, Zeitung, Art déco), Ausdrucksstark (Maximal, Brutal, Comic, Bauhaus,
+  Cyberpunk) und Besonders (Nachhaltig, Papier, Blaupause, E-Reader, Kontrast). Dazu
+  kommen eigene, rein statische Regeln in `popup.css` unter `html[data-theme=…]`, optional
+  `viewCss` für die Ansicht und `look` für den Avatar (pixel, gloss, still). `showView` gibt das HTML der Ansicht
+  mit einem `<style>`-Block dieser Variablen ins iframe (`Appearance.themedHtml`). Die Wahl
+  steht nur im Browser-Speicher der Seite (`localStorage`), nicht in den Präferenzen.
+- **[avatar.js](frontend/avatar.js):** runde, animierte Kugel in der Kopfzeile, groß während der
+  Spracheingabe und klein bei „denkt nach …". `popup.js` meldet nur den Zustand
+  (`updateAgentState`), Stile: Nebula, Wellen, Kern.
+- **Leistung:** Die Popup-Seite wickelt auch die Python-Aufrufe ab (QWebChannel). Was den
+  JavaScript-Thread oder den Compositor dauerhaft beschäftigt, verzögert Antworten bis zu
+  Timeouts. Deshalb: Der Avatar zeichnet im Ruhezustand nur ein Bild, sonst höchstens 30 pro
+  Sekunde und nur bei sichtbarer Seite; im CSS keine Dauer-Animationen, kein `filter: blur`,
+  keine Masken über großen Flächen.
+- Qt 5.15.2 bringt **Chromium 83** mit: `gap` bei Flexbox wirkt dort nicht – Abstände in
+  Flex-Containern deshalb über `margin`.
 - **[popup.js](frontend/popup.js):** `sendMessage` zeigt die Nachricht an, ruft `chat` auf und
   gibt die Antwort an `showReply`. `showReply` zeigt den Text an und wechselt bei Bedarf die
   Ansicht – auch für Nachrichten, die das Backend von sich aus schickt
@@ -561,8 +630,8 @@ Gesprächsverlauf.
 `GeminiModel` implementiert `LanguageModel` und ruft Googles `generateContent` per HTTPS auf.
 Systemanweisungen, Gesprächsverlauf und freigegebene Funktionsbeschreibungen bilden die Anfrage.
 Bei Werkzeugaufrufen bleiben die originalen Antwortteile mit ihren Signaturen erhalten. Die
-`functionResponse` enthält dieselbe ID wie der zugehörige Aufruf. Der Schlüssel kommt aus
-`GEMINI_API_KEY` oder aus der Schlüsseldatei im App-Datenordner.
+`functionResponse` enthält dieselbe ID wie der zugehörige Aufruf. Den Schlüssel liest
+`api_keys.get("GEMINI_API_KEY")` bei jeder Anfrage: Umgebungsvariable, sonst die `.env`.
 
 ### Der KI-Assistent – [gemini_assistant.py](backend/assistant/gemini_assistant.py)
 
@@ -592,9 +661,12 @@ reply(message):
     trotzdem auf, kommt ein Fehler zurück.
   - „Ergebnis im Chat“, „Darstellung“ und die Mail-Felder → Sätze in der Systemanweisung, nur für
     Werkzeuge, die gerade angeboten werden.
-  - „Tabelle oben“ → `_tool_view`: Zeile weglassen, gekürzt (300 Zeichen) oder vollständig.
-  - Bekannte Gruppen in `TOOL_GROUPS` (E-Mail, Uhrzeit/Rechnen); jedes andere Werkzeug bildet
-    automatisch eine Gruppe `tool:<name>` mit den Grundeinstellungen.
+  - „Anzeige oben“ (Mail, Kalender, Aufgaben) → `_tool_view`: Ergebnisse grafisch über
+    `live_view.py`; nach Änderungen laden die gemerkten Abfragen neu. Liefert ein Werkzeug eine eigene
+    Ansicht (`ToolResult.view`, z. B. der Reiseplan), hat die letzte davon Vorrang.
+  - Bekannte Gruppen in `TOOL_GROUPS` (E-Mail, Kalender, Aufgaben, Uhrzeit/Rechnen, Reise-Assistent,
+    Wetter und Börse); jedes andere Werkzeug bildet automatisch eine Gruppe `tool:<name>` mit den
+    Grundeinstellungen.
   - Assistent und Popup nutzen denselben Store (`preferences.default_store()`), sonst würde einer
     die Änderungen des anderen überschreiben.
 - **Fehler von Werkzeugen** (auch erfundene Werkzeugnamen) gehen als `"Fehler: …"` an das Modell
@@ -606,11 +678,26 @@ reply(message):
   `select_model`. Die Wahl landet als `gemini_model` im `JsonPreferenceStore`
   (`%APPDATA%\PersonalDigitalAgent\preferences.json`).
 
+### Claude über das Abo – [claude_code.py](backend/assistant/claude_code.py)
+
+`ClaudeCodeModel` startet über `claude-agent-sdk` Claude Code als Unterprozess, angemeldet mit dem
+Claude-Konto des Rechners. Anders als bei Gemini führt Claude Code die Werkzeugschleife selbst: Die
+Werkzeuge des Assistenten laufen als MCP-Server im eigenen Prozess (`create_sdk_mcp_server`), und jeder
+Aufruf geht über einen Rückruf an `ModelAssistant._call_tool`. Damit gelten Zustimmung, abgeschaltete
+und interne Werkzeuge genauso; `ClaudeCodeAssistant` trägt Aufrufe und Ergebnisse in den Verlauf ein.
+Claude Code speichert keine Sitzung; der Verlauf geht bei jeder Anfrage als Text mit, Werkzeugaufrufe
+samt Argumenten, damit ein bestätigter Aufruf genau gleich wiederholt wird. Abgeschottet durch
+`tools=[]`, `strict_mcp_config`, `setting_sources=[]`, `permission_mode="dontAsk"`, `verbatim_prompts`
+und einen leeren Arbeitsordner im Temp-Verzeichnis (Python aus dem Microsoft Store leitet neue Ordner
+unter AppData um, die `claude.exe` dann nicht sieht).
+
 ### Werkzeuge und Integrationen – [tools.py](backend/assistant/tools.py)
 
 - `ToolSpec(name, description, input_schema)` entspricht einem MCP-Tool und lässt sich direkt
   in die Funktionsbeschreibungen von Gemini übersetzen.
-- `ToolResult(content, is_error)`.
+- `ToolResult(content, is_error, attachments, view)`. `view` ist eine eigene Ansicht fürs iframe
+  (z. B. der Reiseplan); der Assistent zeigt die letzte mitgelieferte, sonst die Tabelle der
+  Werkzeugaufrufe. MCP-Server liefern keine Ansicht.
 - `ToolProvider` mit `list_tools()` und `call_tool(name, arguments)`. Das ist entweder eine
   eigene Integration in [backend/integrations/](backend/integrations/__init__.py) (z. B. Wetter)
   oder ein `MCPToolProvider`, der die Tools eines MCP-Servers bereitstellt (siehe unten).
@@ -638,6 +725,17 @@ die aktive Auswahl und hält getrennte Verläufe für die beiden Anbieter. Beide
 `CompositeToolProvider` für MCP und Fähigkeiten. Ollama wird über die lokale API abgefragt.
 Wenn der Dienst ausfällt, bleibt das gewählte Modell aktiv und die Anfrage meldet den Fehler.
 [api.py](backend/api.py) hält den Assistenten für die ganze Laufzeit im Cache.
+
+### Gespeicherte Chats – [chat_history.py](backend/chat_history.py)
+
+`api.chat()` hängt Nachricht und Antwort an den laufenden Chat (`ChatHistory`), proaktive Meldungen
+ebenso; `ChatStore` schreibt ihn atomar nach `config.CHATS_DIR/<id>.json`, sobald der Nutzer darin
+etwas geschrieben hat. Gespeichert wird, was im Chat zu sehen war (Text, bei Antworten mit
+„Anzeigen“-Knopf auch das HTML der Ansicht), nicht die Werkzeugaufrufe. `open_chat()` gibt die
+Nachrichten fürs Popup zurück und übergibt dem Assistenten das Gespräch als reinen Text
+(`ConversationMemory.restore_conversation`, [base.py](backend/assistant/base.py)); feste Befehle wie
+`hilfe` bleiben dabei draußen. `ModelPicker` gibt es an alle Anbieter weiter. `api.py` sperrt erst
+`_assistant_lock`, dann `_history_lock` – nie umgekehrt.
 
 ### Tool-Calling und MCP
 
@@ -693,7 +791,7 @@ call_tool():     tools/call {name, arguments} → content[] als Text → ToolRes
   `isError` beim Modell an. Andere Exceptions verbirgt das SDK. Weil es ein normaler MCP-Server ist, läuft er auch in anderen
   MCP-Clients (Claude Desktop, VS Code, MCP Inspector über `mcp dev`).
 - **E-Mail** (`send_email`, Logik in [mailer.py](mcp_servers/mailer.py)): Versand per SMTP,
-  Zugangsdaten aus Umgebungsvariablen oder `mcp_servers/.env`. Der Assistent darf nur an
+  Zugangsdaten aus Umgebungsvariablen oder der `.env` im Projektordner. Der Assistent darf nur an
   Adressen aus `PDA_MAIL_RECIPIENTS` schreiben. Das Modell entscheidet selbst über Tool-Aufrufe,
   und eingeschleuster Text (z. B. aus einem Tool-Ergebnis) könnte es sonst an fremde Adressen
   schreiben lassen. Die erlaubten Adressen stehen in der Werkzeugbeschreibung, damit das Modell
@@ -714,6 +812,13 @@ call_tool():     tools/call {name, arguments} → content[] als Text → ToolRes
   weitergeleitete Mails, Textdateien – in Teilen zu 7000 Zeichen, damit jeder Teil in ein
   Tool-Ergebnis passt. Bilder und eingescannte PDFs haben keinen Text, werden aber angehängt.
   Dateinamen aus der Mail werden bereinigt (keine Pfadanteile, keine unter Windows verbotenen Namen).
+- **Wetter und Börse** (`get_weather_forecast`, `get_stock_quotes`, Logik in
+  [morning_sources.py](mcp_servers/morning_sources.py)): Open-Meteo ohne Key; Alpha Vantage mit
+  `PDA_ALPHAVANTAGE_KEY` aus der `.env` (gelesen wie in `backend/api_keys.py`), höchstens fünf Kürzel,
+  geprüft gegen ein enges Muster, mit 1,2 s Abstand zwischen den Anfragen. Die Quellen liefern
+  Daten (dict); daraus machen die Werkzeuge Text fürs Modell und die internen `watch_morning_weather` /
+  `watch_stock_quotes` JSON fürs Morning-Briefing. Die Darstellung (Kurslinie, Formatierung) bleibt
+  in `backend/assistant/skills/morning.py`.
 - **Dateien im Chat:** `MCPToolProvider` macht aus jedem `resource_link` ein `Attachment`
   (`ToolResult.attachments`); das Modell sieht nur `[Datei im Chat angehängt: name]`. Der
   `GeminiAssistant` sammelt die Anhänge einer Runde in `AssistantReply.attachments`. `present()`
@@ -738,9 +843,11 @@ GeminiAssistant (erfüllt Assistant + ModelSelection)
   ├─ tools: CompositeToolProvider
   │    ├─ MCPToolProvider "pda"  ──stdio──► mcp_servers/pda_server.py (SDK) ──SMTP/IMAP──► Mail
   │    ├─ MCPToolProvider …      ──stdio──► weitere Server aus mcp_servers.json
-  │    └─ Werkzeuge der Fähigkeiten (skills/, noch keine)
-  └─ preferences: JsonPreferenceStore
-proaktiv: Auslöser (heute Makro, später z. B. 7 Uhr Briefing) → api.proactive_message → announce()
+  │    └─ Werkzeuge der Fähigkeiten (skills/): TravelTools ──HTTP──► Google Calendar, ORS, DB, Tankerkönig
+  └─ preferences: default_store() (eine JsonPreferenceStore für die ganze App)
+autonom: Auslöser einer Fähigkeit (Skill.start, beim App-Start) → presenter.push(reply),
+         z. B. TravelReminder: 15 Min. vor der empfohlenen Abfahrt
+proaktiv: Makro oder Wächter (u. a. Morning-Briefing) → api._deliver_proactive → announce()
 ```
 
 Sind es für ein kleines Modell zu viele Werkzeuge, kann der Assistent später je Anfrage nur die
@@ -756,13 +863,26 @@ Beispiel-Implementierungen, dass die Schnittstellen erfüllbar sind und zusammen
 Alle Einstellungen stehen in [backend/config.py](backend/config.py): Pfade, Name, Icon, Popup-Größe,
 Farbe, Animationsdauer und das Assistant-Backend.
 
+- API-Keys und Zugangsdaten stehen nicht im Code, sondern in der `.env` im Projektordner
+  (Vorlage [.env.example](.env.example), nicht eingecheckt; im gepackten Programm im
+  App-Datenordner, `PDA_ENV_FILE` nennt eine andere Datei) oder in Umgebungsvariablen, die
+  Vorrang haben. `config.py` liest beides in `_ENV`, lässt `os.environ` aber unverändert: Die
+  MCP-Server lesen dieselbe Datei selbst (`mcp_servers/mailer.py`), bei jedem Aufruf neu.
+- Keys liest [api_keys.py](backend/api_keys.py) bei jedem Zugriff neu (`get`), damit ein im
+  Popup eingetragener Key ohne Neustart gilt. Der Reise-Dienst wird neu gebaut, sobald sich
+  einer seiner Keys ändert. Das Formular (⚙ → Zugangsdaten) bekommt nur `status()` ohne Werte.
+  `save` schreibt nur Namen aus `KEYS`, ohne Zeilenumbrüche und Steuerzeichen, atomar und
+  unter macOS/Linux mit 0600.
+
 - `ROOT_DIR` wird aus dem Ort der Datei berechnet, nicht aus dem aktuellen Arbeitsordner. Das
   Programm funktioniert deshalb unabhängig davon, von wo es gestartet wird.
 - `sys._MEIPASS` ist der Entpack-Ordner, wenn das Programm mit PyInstaller zu einer EXE gepackt
   wird.
-- Die Hintergrundfarbe steht an zwei Stellen: `POPUP_BACKGROUND` in `config.py` (für Qt, gegen
-  weißes Aufblitzen beim Laden) und `--background` in `frontend/theme.css`. Bei Änderungen
-  beide anpassen.
+- Das Popup-Fenster und der Seitenhintergrund der Web-Ansicht sind durchsichtig
+  (`POPUP_BACKGROUND = "transparent"`). Die Seite zeichnet Fläche und Fensterecken selbst: Jedes
+  Design legt `--window-shape` fest (`frontend/theme.css`, `frontend/appearance.js`), `popup.css`
+  schneidet damit die ganze Seite zu. So sind auch große, geglättete Rundungen möglich (Apple),
+  die Windows nativ nicht kann.
 
 ---
 
@@ -803,6 +923,9 @@ pytest-Stil (Funktionen mit `assert`) geschrieben werden.
 | `test_attachments` | `AttachmentStore`: nur Dateien aus dem Anhang-Ordner, keine ausführbaren öffnen, Speichern ohne Überschreiben |
 | `test_demo_mcp_server`, `test_preferences` | Demo-Server direkt, `JsonPreferenceStore` |
 | `test_tools` | `CompositeToolProvider`: Bündeln, Weiterleiten, doppelte/unbekannte Werkzeuge |
+| `assistant/travel/` | Reise-Assistent: Kostenrechnung, Planung mit Attrappen der Dienste, Werkzeuge, Ansicht, Erinnerung |
+| `integrations/` | ORS, DB Timetables, Tankerkönig, Google Calendar mit `FakeHttp`; `JsonHttp` gegen einen lokalen Testserver |
+| `test_skills` | `start_triggers`: Auslöser starten und beenden, defekte stoppen die anderen nicht |
 | `test_events` | `EventBus`: An- und Abmelden, defekte Handler, Aufruf aus anderem Thread |
 | `test_presenter` | Antwort → `{"text", "html", "attachments"}`, `push()` |
 | `test_proactive` | Meldung formulieren (Modell/Ersatztext), Chat + Benachrichtigung, `api.proactive_message` |

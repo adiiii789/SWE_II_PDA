@@ -2,8 +2,8 @@
 
 Zwei Bereiche:
   Antworten   Wünsche an das Sprachmodell: Länge, Tiefe, Darstellung, Ton, Anrede, Sprache …
-  Werkzeuge   je Werkzeuggruppe: nutzen ja/nein, wie ausführlich im Chat, Tabelle oben,
-              eigene Darstellungswünsche - E-Mail zusätzlich: welche Angaben, wie viel Inhalt …
+  Werkzeuge   je Werkzeuggruppe: nutzen ja/nein, wie ausführlich im Chat, eigene Darstellungswünsche -
+              E-Mail, Kalender, Aufgaben zusätzlich: grafische Anzeige oben; E-Mail: welche Angaben …
 
 Jede Einstellung (Setting) beschreibt sich selbst: Art des Eingabefelds, erlaubte Werte,
 Standardwert und den Satz, den das Sprachmodell daraus bekommt. Das Popup baut sein Formular
@@ -28,7 +28,9 @@ from backend.preferences import PreferenceStore
 ANSWER_KEY = "answer_settings"
 TOOLS_KEY = "tool_settings"
 PROACTIVE_KEY = "proactive_settings"      # Schema: backend/proactive_settings.py
-SETTINGS_KEYS = (ANSWER_KEY, TOOLS_KEY, PROACTIVE_KEY)   # nicht als "Bekanntes über den Nutzer" ans Modell
+VOICE_KEY = "voice_settings"              # Schema: backend/voice_settings.py
+TRAVEL_KEY = "travel_settings"            # Schema: backend/assistant/skills/travel/settings.py
+SETTINGS_KEYS = (ANSWER_KEY, TOOLS_KEY, PROACTIVE_KEY, VOICE_KEY, TRAVEL_KEY)   # nicht als "Bekanntes über den Nutzer" ans Modell
 
 MAX_TEXT_CHARS = 1000                     # Freitext - schützt das Kontextfenster
 INTERNAL_TOOL_PREFIX = "watch_"           # nur für den Wächter (backend/watcher.py), nie fürs Sprachmodell
@@ -60,8 +62,9 @@ class Setting:
     help: str = ""
     instruction: str = ""
     instruction_off: str = ""    # nur bool: Satz, wenn ausgeschaltet
-    minimum: int = 0             # nur number
-    maximum: int = 100
+    minimum: float = 0           # nur number
+    maximum: float = 100
+    step: float = 1              # nur number: kleiner als 1 = Kommazahlen erlaubt (z. B. 0.1)
 
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {"key": self.key, "label": self.label, "kind": self.kind,
@@ -69,7 +72,7 @@ class Setting:
         if self.choices:
             data["choices"] = [{"value": c.value, "label": c.label} for c in self.choices]
         if self.kind == "number":
-            data["minimum"], data["maximum"] = self.minimum, self.maximum
+            data["minimum"], data["maximum"], data["step"] = self.minimum, self.maximum, self.step
         return data
 
     def clean(self, value: Any) -> Any:
@@ -88,11 +91,12 @@ class Setting:
                 raise ValueError(f"{self.label}: ja oder nein erwartet")
             return value
         if self.kind == "number":
-            if isinstance(value, bool) or not isinstance(value, (int, float)) or value != int(value):
-                raise ValueError(f"{self.label}: ganze Zahl erwartet")
+            decimal = self.step < 1
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or (not decimal and value != int(value)):
+                raise ValueError(f"{self.label}: {'Zahl' if decimal else 'ganze Zahl'} erwartet")
             if not self.minimum <= value <= self.maximum:
-                raise ValueError(f"{self.label}: zwischen {self.minimum} und {self.maximum}")
-            return int(value)
+                raise ValueError(f"{self.label}: zwischen {self.minimum:g} und {self.maximum:g}")
+            return round(float(value), 2) if decimal else int(value)
         if self.kind == "time":
             if not isinstance(value, str) or not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", value):
                 raise ValueError(f"{self.label}: Uhrzeit wie 18:30 erwartet")
@@ -169,16 +173,18 @@ TOOL_SETTINGS: tuple[Setting, ...] = (
         Choice("normal", "Normal"),
         Choice("vollstaendig", "Möglichst vollständig", "Gib Ergebnisse von {group} möglichst vollständig wieder."),
     )),
-    Setting("view", "Tabelle oben", "choice", "kurz", (
-        Choice("aus", "Nicht anzeigen"),
-        Choice("kurz", "Gekürzt"),
-        Choice("voll", "Vollständig"),
-    ), help="Aufrufe und Ergebnisse als Tabelle im Anzeigebereich über dem Chat"),
     Setting("notes", "Darstellung - eigene Wünsche", "text", "",
             help="z. B. \"als Tabelle\", \"Uhrzeit immer mit Sekunden\", \"nur Ergebnis, keine Rechenwege\"",
             instruction="Darstellung von {group}: {value}"),
 )
-VIEW_LIMITS = {"kurz": 300, "voll": 8000}   # Zeichen pro Ergebnis in der Tabelle; "aus" = keine Zeile
+# Nur für Gruppen, deren Listen die App grafisch zeigt (backend/business_views.py): Mail, Kalender, Aufgaben
+VIEW_SETTING = Setting("view", "Anzeige oben", "choice", "an", (
+    Choice("an", "Grafisch anzeigen"),
+    Choice("aus", "Nicht anzeigen"),
+), help="Im Anzeigebereich über dem Chat: Termine als Kalender, Aufgaben zum Abhaken, Mails als Postfach")
+# Steht die Anzeige an, muss das Modell die Liste nicht abschreiben
+VISUAL_HINT = ("Die Liste sieht der Nutzer zusätzlich grafisch über dem Chat (Kalender, Aufgaben zum Abhaken, "
+               "Postfach). Fasse im Text zusammen, statt jeden Eintrag zu wiederholen.")
 
 
 @dataclass(frozen=True)
@@ -197,6 +203,7 @@ class ToolGroup:
 
 
 MAIL_SETTINGS: tuple[Setting, ...] = (
+    VIEW_SETTING,
     Setting("fields", "Angaben je Mail", "multi", ["sender", "subject", "date"], (
         Choice("sender", "Absender"),
         Choice("subject", "Betreff"),
@@ -224,12 +231,14 @@ MAIL_SETTINGS: tuple[Setting, ...] = (
 )
 
 CALENDAR_SETTINGS: tuple[Setting, ...] = (
+    VIEW_SETTING,
     Setting("confirm_create", "Vor dem Erstellen nachfragen", "bool", True,
             instruction="Nenne vor dem Erstellen eines Termins Titel, Datum und Uhrzeit "
                         "und erstelle ihn erst nach Bestätigung des Nutzers."),
 )
 
 TASKS_SETTINGS: tuple[Setting, ...] = (
+    VIEW_SETTING,
     Setting("confirm_create", "Vor dem Erstellen nachfragen", "bool", True,
             instruction="Nenne vor dem Erstellen einer Aufgabe Titel und Fälligkeitsdatum "
                         "und erstelle sie erst nach Bestätigung des Nutzers."),
@@ -253,6 +262,13 @@ TOOL_GROUPS: tuple[ToolGroup, ...] = (
               "Aufgaben lesen, erstellen, ändern, erledigen, löschen und verschieben", TASKS_SETTINGS),
     ToolGroup("basics", "Uhrzeit und Rechnen", ("get_current_time", "calculate"),
               "Aktuelle Uhrzeit, Rechenaufgaben"),
+    ToolGroup("travel", "Reise-Assistent", ("plan_trip_to_next_appointment", "plan_trip", "plan_trip_home",
+                                            "set_home_address", "set_place_address"),
+              "Weg zum nächsten Termin, zu anderen Zielen und nach Hause planen; Heimatadresse und Ortskürzel "
+              "merken (Einstellungen dazu unter ⚙ → Reise)"),
+    ToolGroup("weather_stocks", "Wetter und Börse", ("get_weather_forecast", "get_stock_quotes"),
+              "Wettervorhersage (Open-Meteo) und Aktienkurse (Alpha Vantage) - dieselben Quellen wie das "
+              "Morning-Briefing, das sie auch abgeschaltet nutzt"),
 )
 
 
@@ -284,9 +300,9 @@ class AssistantSettings:
     def tool_enabled(self, tool: str) -> bool:
         return self.tool_values(tool)["enabled"]
 
-    def view_limit(self, tool: str) -> int | None:
-        """Zeichen pro Ergebnis in der Tabelle oben; None = dieses Werkzeug nicht zeigen."""
-        return VIEW_LIMITS.get(self.tool_values(tool)["view"])
+    def view_shown(self, tool: str) -> bool:
+        """Ergebnis grafisch oben zeigen? Nur Gruppen mit VIEW_SETTING (Mail, Kalender, Aufgaben)."""
+        return self.tool_values(tool).get("view") == "an"
 
     # --- fürs Sprachmodell ---------------------------------------------------------------
     def instructions(self, tools: Iterable[str] = ()) -> str:
@@ -302,6 +318,8 @@ class AssistantSettings:
             label = f"{group.title} ({', '.join(group.tools)})" if group.id.startswith("tool:") else group.title
             texts = [text for setting in group.settings
                      if (text := setting.instruction_for(values[setting.key], f'"{group.title}"'))]
+            if values.get("view") == "an" and values["detail"] != "vollstaendig":
+                texts.append(VISUAL_HINT)
             if texts:
                 tool_lines.append(f"- {label}: " + " ".join(texts))
         if tool_lines:

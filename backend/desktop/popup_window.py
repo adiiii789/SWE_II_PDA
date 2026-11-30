@@ -10,6 +10,7 @@ from PyQt5.QtWidgets import QApplication, QVBoxLayout, QWidget
 
 from backend import config
 from backend.desktop.foreground import bring_to_front
+from backend.desktop.layout import popup_size, ui_scale
 
 
 def popup_geometry(anchor: QPoint, available: QRect, width: int, height: int, from_top: bool) -> QRect:
@@ -39,17 +40,25 @@ class PopupWindow(QWidget):
                                                     if sys.platform == "darwin"
                                                     else self._screen().availableGeometry().bottomRight())
         self.tray_geometry: Callable[[], QRect] = QRect
+        # Fläche, deren Klicks das Popup nicht schließen (3D-Begleiter daneben, companion_window.py)
+        self.companion_geometry: Callable[[], QRect] = QRect
+        # Platz (links, rechts) in Pixeln, den das Popup am Bildschirmrand frei lässt - z. B. für den
+        # Begleiter rechts neben dem Popup, obwohl das Popup selbst ganz rechts am Tray sitzt
+        self.side_reserve: Callable[[], tuple[int, int]] = lambda: (0, 0)
         self.enlarge_requested.connect(self.set_enlarged)
         self.show_requested.connect(self._on_show_requested)
         self.outside_click_detected.connect(self._hide_after_outside_click)
-        self.setObjectName("popupRoot")
         # Qt.Popup fängt Klicks aufs Tray-Icon selbst ab und verliert unter Cocoa den Fokus.
-        self.setWindowFlags(Qt.Tool | Qt.FramelessWindowHint)
+        # Ohne System-Schatten: der ist unter Windows immer rechteckig und passt nicht zu runden Ecken.
+        self.setWindowFlags(Qt.Tool | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
         if sys.platform == "darwin":
             self.setAttribute(Qt.WA_MacAlwaysShowToolWindow, True)
             QApplication.instance().installEventFilter(self)
-        self.setAttribute(Qt.WA_StyledBackground, True)
-        self.setStyleSheet(f"#popupRoot {{ background: {config.POPUP_BACKGROUND}; }}")
+        # Durchsichtiges Fenster: Die Seite zeichnet ihre Form selbst (Ecken je nach Design, siehe
+        # --window-radius in frontend/theme.css) - geglättet und in beliebiger Größe, was Windows
+        # selbst nicht kann (höchstens ca. 8 px). Die Web-Ansicht braucht dafür einen durchsichtigen
+        # Seitenhintergrund (config.POPUP_BACKGROUND).
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
 
         self.content = content
         layout = QVBoxLayout(self)
@@ -92,8 +101,8 @@ class PopupWindow(QWidget):
     def _show_with_corner(self, corner: QPoint) -> None:
         self._last_anchor = QPoint(corner)
         self._animation.stop()
-        width, height = self._target_size()
-        end = popup_geometry(corner, self._screen().availableGeometry(), width, height, sys.platform == "darwin")
+        width, height = self._fit_to_screen()
+        end = popup_geometry(corner, self._available(), width, height, sys.platform == "darwin")
         self.setFixedSize(end.size())
         start = (end.translated(0, -min(24, config.POPUP_SLIDE_IN_OFFSET_PX)) if sys.platform == "darwin"
                  else end.translated(width, height + config.POPUP_SLIDE_IN_OFFSET_PX))
@@ -112,18 +121,47 @@ class PopupWindow(QWidget):
         self._enlarged = enlarged
         if not self.isVisible():
             return   # gilt beim nächsten show_at_cursor
-        self._animation.stop()
-        width, height = self._target_size()
         from_top = sys.platform == "darwin"
-        corner = (self._last_anchor or self.anchor()) if from_top else self.geometry().bottomRight() + QPoint(1, 1)
-        rect = popup_geometry(corner, self._screen().availableGeometry(), width, height, from_top)
+        self._place((self._last_anchor or self.anchor()) if from_top
+                    else self.geometry().bottomRight() + QPoint(1, 1))
+
+    def adapt_to_screens(self) -> None:
+        """Bildschirme haben sich geändert (backend/desktop/screens.py), z. B. Beamer angesteckt und
+        dupliziert: Maßstab, Größe und Lage neu berechnen - am Symbol, das jetzt woanders liegen kann.
+        Der alte Ankerpunkt gilt nicht mehr, er liegt evtl. auf einem abgesteckten Bildschirm."""
+        self._last_anchor = None
+        if not self.isVisible():
+            self._fit_to_screen()   # Seite schon im neuen Maßstab, falls sie gleich aufgeht
+            return
+        corner = self.anchor()
+        self._last_anchor = QPoint(corner)
+        self._place(corner)
+
+    def _place(self, corner: QPoint) -> None:
+        """Ohne Animation an die Ecke setzen (Symbol oder bisherige Kante)."""
+        self._animation.stop()
+        width, height = self._fit_to_screen()
+        rect = popup_geometry(corner, self._available(), width, height, sys.platform == "darwin")
         self.setFixedSize(rect.size())
         self.setGeometry(rect)
 
-    def _target_size(self) -> tuple[int, int]:
-        geo = self._screen().geometry()
-        width_ratio, height_ratio = config.POPUP_ENLARGED_SIZE_RATIO if self._enlarged else config.POPUP_SIZE_RATIO
-        return int(geo.width() * width_ratio), int(geo.height() * height_ratio)
+    def _fit_to_screen(self) -> tuple[int, int]:
+        """Maßstab an die Seite geben und die Fenstergröße dazu liefern (backend/desktop/layout.py)."""
+        available = self._screen().availableGeometry()
+        scale = ui_scale(available.width(), available.height())
+        set_scale = getattr(self.content, "set_ui_scale", None)   # Web-Ansicht; in Tests ein QLabel
+        if set_scale is not None:
+            set_scale(scale)
+        return popup_size(available.width(), available.height(), scale, self._enlarged)
+
+    def _available(self) -> QRect:
+        left, right = self.side_reserve()
+        return self._screen().availableGeometry().adjusted(left, 0, -right, 0)
+
+    def relayout(self) -> None:
+        """Lage neu berechnen, z. B. wenn der Begleiter die Seite wechselt."""
+        if self.isVisible():
+            self.set_enlarged(self._enlarged)
 
     def _screen(self):
         return QGuiApplication.screenAt(self._last_anchor or QCursor.pos()) or QGuiApplication.primaryScreen()
@@ -140,7 +178,8 @@ class PopupWindow(QWidget):
             if QApplication.activePopupWidget() is not None:
                 return super().eventFilter(watched, event)
             pos = event.globalPos()
-            if not self.geometry().contains(pos) and not self.tray_geometry().contains(pos):
+            if not (self.geometry().contains(pos) or self.tray_geometry().contains(pos)
+                    or self.companion_geometry().contains(pos)):
                 self.hide()
         return super().eventFilter(watched, event)
 
@@ -157,8 +196,9 @@ class PopupWindow(QWidget):
             self._hide_after_outside_click()
 
     def _hide_after_outside_click(self) -> None:
-        # Den Klick auf das Symbol verarbeitet ausschließlich das Tray-Signal.
-        if not self.tray_geometry().contains(QCursor.pos()):
+        # Den Klick auf das Symbol verarbeitet ausschließlich das Tray-Signal; der Begleiter gehört dazu.
+        pos = QCursor.pos()
+        if not (self.tray_geometry().contains(pos) or self.companion_geometry().contains(pos)):
             self.hide()
 
     def release_desktop_resources(self) -> None:

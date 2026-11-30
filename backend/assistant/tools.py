@@ -14,6 +14,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 
+from backend.views import View
+
 
 @dataclass(frozen=True)
 class ToolSpec:
@@ -37,6 +39,12 @@ class ToolResult:
     content: str
     is_error: bool = False
     attachments: tuple[Attachment, ...] = ()
+    # Dieselben Daten maschinenlesbar (MCP "structuredContent"), z. B. Termine für die Kalenderansicht
+    # (backend/business_views.py). Das Sprachmodell sieht nur content.
+    data: dict[str, Any] | None = None
+    # Eigene Ansicht fürs iframe, z. B. Reiseplan mit Karte. Nur eigene Integrationen -
+    # MCP-Server liefern keine.
+    view: View | None = None
 
 
 @runtime_checkable

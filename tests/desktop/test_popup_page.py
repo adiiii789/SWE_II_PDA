@@ -1,19 +1,28 @@
 """Ende-zu-Ende: echte Popup-Seite, echter Chat, gerenderte Ansicht im iframe wechselt."""
 import tempfile
+import threading
 import unittest
+from datetime import datetime
 from pathlib import Path
 from unittest import mock
+
+from PyQt5.QtCore import QPoint, Qt
 
 from tests.assistant.test_settings import MemoryStore
 from tests.qt_helpers import qt_app, run_js, wait_until
 
-from backend import api, presenter, proactive
+from backend import api, api_keys, presenter, proactive
 from backend.assistant import AssistantReply
+from backend.assistant.skills import morning
 from backend.assistant.tools import Attachment
 from backend.attachments import AttachmentStore
 from backend.assistant.settings import AssistantSettings
 from backend.desktop.application import create_popup
+from backend.events import SPEECH_OUTPUT, events
+from backend.assistant.skills.travel.planner import TravelSettings
+from backend.assistant.skills.travel.settings import TravelSettingsForm
 from backend.proactive_settings import ProactiveSettings
+from backend.startup import Startup, Step
 from backend.views import TemplateView
 
 SEND = """
@@ -31,7 +40,79 @@ IFRAME_HTML ="document.getElementById('view-frame').srcdoc"
 IFRAME_SANDBOX = "document.getElementById('view-frame').getAttribute('sandbox')"
 RECORD = "document.getElementById('record-button').click()"
 RECORD_LABEL = "document.getElementById('record-button').textContent"
+SPEAK = "document.getElementById('speak-button').click()"
+SPEAK_BUTTON = "(b => [b.hidden, b.textContent, b.className])(document.getElementById('speak-button'))"
 ESCAPE = "document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}))"
+ALERT_THERE = "Boolean(document.getElementById('proactive-alert'))"
+ALERT_OPEN = "Boolean(document.querySelector('#proactive-alert.open'))"
+ALERT_TITLE = "document.querySelector('.alert-title').textContent"
+ALERT_BODY = "document.querySelector('.alert-body').innerHTML"
+ALERT_MORE_HIDDEN = "document.querySelector('.alert-more').hidden"
+ALERT_CLICK = "document.getElementById('proactive-alert').click()"
+LAST_VISIBILITY = "getComputedStyle(Array.from(document.querySelectorAll('.message')).pop()).visibility"
+
+
+LOADER_THERE = "Boolean(document.getElementById('loading-screen'))"
+LOADER_STEP = "document.getElementById('loading-step').textContent"
+INPUT_DISABLED = "document.getElementById('message-input').disabled"
+# Jede Szene bei Start, nach langer Zeit (Gameboy spielt bis zum Überlauf) und in allen Fortschritts-Zuständen
+DRAW_ALL_SCENES = """(() => {
+  const broken = [], canvas = document.createElement('canvas'); canvas.width = 576; canvas.height = 648;
+  const c = canvas.getContext('2d'), labels = ['Eins', 'Zwei', 'Drei'];
+  for (const id of LoadingScenes.ids) {
+    try {
+      const scene = LoadingScenes.get(id), state = scene.start ? scene.start(576, 648) : {};
+      for (const [t, p, index] of [[0, 0, 0], [3.3, 0.5, 1], [47, 1, 3], [90, 1, 3], [130, 1, 3]]) {
+        scene.draw(c, 576, 648, t, state, {progress: p, smooth: p, index, total: 3, labels, label: index < 3 ? labels[index] : ''});
+      }
+    } catch (error) { broken.push(id + ': ' + error.message); }
+  }
+  return broken;
+})()"""
+
+
+class LoadingScreenTest(unittest.TestCase):
+    def setUp(self):
+        qt_app()
+        self.release = threading.Event()
+        self.addCleanup(self.release.set)
+        steps = [Step("Einstellungen", lambda: None), Step("Modell", self.release.wait, skippable=True)]
+        patcher = mock.patch.object(api, "_startup", return_value=Startup(steps, events))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.popup = create_popup()
+        self.page = self.popup.content.page()
+        self.addCleanup(self._close)
+        loaded = []
+        self.popup.content.loadFinished.connect(loaded.append)
+        self.assertTrue(wait_until(lambda: loaded, 40))
+        self.popup.setAttribute(Qt.WA_DontShowOnScreen, True)
+        self.popup.show_at(QPoint(1500, 900))
+        self.assertTrue(wait_until(lambda: run_js(self.page, LOADER_STEP) == "Modell …"))
+
+    def _close(self):
+        self.popup.content.close_bridge()
+        self.popup.content.deleteLater()
+        qt_app().processEvents()
+
+    def test_covers_page_until_backend_is_ready(self):
+        self.assertTrue(run_js(self.page, INPUT_DISABLED))
+        self.assertFalse(run_js(self.page, "LoadingScreen.ready"))
+        self.assertEqual(run_js(self.page, "document.getElementById('model-select').options.length"), 0)
+        self.release.set()
+        self.assertTrue(wait_until(lambda: run_js(self.page, "LoadingScreen.ready")))
+        self.assertTrue(wait_until(lambda: not run_js(self.page, LOADER_THERE)))
+        self.assertFalse(run_js(self.page, INPUT_DISABLED))
+
+    def test_skip_frees_input_while_model_is_still_loading(self):
+        run_js(self.page, "document.getElementById('loading-skip').click()")
+        self.assertTrue(wait_until(lambda: not run_js(self.page, LOADER_THERE)))
+        self.assertFalse(run_js(self.page, INPUT_DISABLED))
+
+    def test_every_design_has_a_scene_that_draws(self):
+        self.assertEqual(run_js(self.page, DRAW_ALL_SCENES), [])
+        themes = run_js(self.page, "THEMES.map(theme => theme.id)")
+        self.assertEqual(sorted(run_js(self.page, "LoadingScenes.ids")), sorted(themes))
 
 
 class PopupPageTest(unittest.TestCase):
@@ -45,12 +126,16 @@ class PopupPageTest(unittest.TestCase):
         # Großzügig: Laufen vorher Tests mit eigenem Chromium (test_application), dauert das Laden länger.
         if not wait_until(lambda: loaded, 40):
             raise TimeoutError("Popup-Seite nicht geladen")
+        if not wait_until(lambda: not run_js(cls.page, "LoadingScreen.visible"), 20):
+            raise TimeoutError("Ladebildschirm nicht verschwunden")
         # Anfangszustand festhalten, bevor ein Test chattet (Seite wird geteilt).
         # Die Startansicht kommt asynchron vom Backend.
         if not wait_until(lambda: run_js(cls.page, IFRAME_HTML)):
             raise TimeoutError("Startansicht nicht gesetzt")
         cls.initial_html = run_js(cls.page, IFRAME_HTML)
         cls.initial_messages = run_js(cls.page, MESSAGES)
+        # Getippte Testnachrichten nicht wirklich vorlesen; Sprach-Tests schalten es gezielt ein.
+        run_js(cls.page, "readAloud = false; updateSpeakButton()")
 
     @classmethod
     def tearDownClass(cls):
@@ -114,6 +199,17 @@ class PopupPageTest(unittest.TestCase):
         self.assertIn("blabla", answer)
         self.assertEqual(run_js(self.page, IFRAME_HTML), before)
 
+    def test_manual_briefing_is_listed_and_restores_the_view(self):
+        self.addCleanup(run_js, self.page, "if (chatMaximized) toggleChatMaximized(); showView(" + repr(self.initial_html) + ")")
+        self._send("hilfe")
+        self.assertIn("morning briefing", run_js(self.page, IFRAME_HTML))
+        run_js(self.page, "toggleChatMaximized()")
+        with mock.patch("backend.assistant.commands.default_store", return_value=MemoryStore()):
+            answer = self._send("Morning Briefing")
+        self.assertIn("Auf Spotify anhören", answer)
+        self.assertFalse(run_js(self.page, "chatMaximized"))
+        self.assertIn("Song des Tages", run_js(self.page, IFRAME_HTML))
+
     def test_render_view_is_callable_from_javascript(self):
         script = "render_view({html: '<b>x</b>'}).then(h => window._rendered = h)"
         run_js(self.page, script)
@@ -138,6 +234,46 @@ class PopupPageTest(unittest.TestCase):
         self.assertTrue(last.startswith(f"message assistant proactive:🔔 {demo.title} · "), last)
         self.assertTrue(last.endswith(demo.fallback), last)
         self.assertTrue(wait_until(lambda: f"<h2>{demo.title}</h2>" in run_js(self.page, IFRAME_HTML)))
+
+    def test_proactive_alert_waits_until_popup_is_opened(self):
+        run_js(self.page, "showReply({text: 'Hallo', proactive: true, title: 'Termin'})")
+        self.assertFalse(run_js(self.page, ALERT_THERE))   # Popup zu: noch nichts zu sehen
+        self.assertEqual(run_js(self.page, LAST_VISIBILITY), "hidden")
+
+        run_js(self.page, "Object.defineProperty(document, 'hidden', {configurable: true, get: () => false})")
+        self.addCleanup(run_js, self.page, "delete document.hidden")
+        run_js(self.page, "document.dispatchEvent(new Event('visibilitychange'))")
+        self.assertTrue(wait_until(lambda: run_js(self.page, ALERT_THERE)))
+        run_js(self.page, ALERT_CLICK)
+        self.assertTrue(wait_until(lambda: not run_js(self.page, ALERT_THERE)))
+        self.assertEqual(run_js(self.page, LAST_VISIBILITY), "visible")
+
+    def test_morning_briefing_opens_and_reopens_from_chat(self):
+        briefing = morning.compose(datetime(2026, 11, 9, 7), {"weather_location": "", "stock_symbols": ""}, [])
+        self.addCleanup(run_js, self.page, "if (chatMaximized) toggleChatMaximized(); showView(" + repr(self.initial_html) + ")")
+        api._deliver_proactive(briefing, formulate=False, speak=False, display="chat")
+        self.assertTrue(wait_until(lambda: "Song des Tages" in run_js(self.page, IFRAME_HTML)))
+        button = "Array.from(document.querySelectorAll('.view-action')).pop()"
+        self.assertEqual(run_js(self.page, button + ".textContent"), "Briefing anzeigen")
+
+        api._deliver_proactive(proactive.OCCASIONS[proactive.DEMO], formulate=False, speak=False, display="chat")
+        self.assertTrue(wait_until(lambda: proactive.OCCASIONS[proactive.DEMO].fallback in run_js(self.page, MESSAGES)[-1]))
+        self.assertIn("Song des Tages", run_js(self.page, IFRAME_HTML))
+
+        run_js(self.page, "showView('<h2>Eine andere Ansicht</h2>'); toggleChatMaximized()")
+        run_js(self.page, button + ".click()")
+        self.assertFalse(run_js(self.page, "chatMaximized"))
+        self.assertIn("Song des Tages", run_js(self.page, IFRAME_HTML))
+        with mock.patch.object(api, "_open_spotify_track", return_value=True) as open_track:
+            run_js(self.page, """
+              onBriefingLink({source: window,
+                data: {type: 'eve:spotify-track', url: 'https://open.spotify.com/track/0ACACkoHUwgfgY5CxVIL4N'}});
+              onBriefingLink({source: viewFrame.contentWindow,
+                data: {type: 'eve:spotify-track', url: 'https://example.com/'}});
+            """)
+            run_js(self.page, button + ".parentElement.querySelector('a').click()")
+            self.assertTrue(wait_until(lambda: open_track.called))
+            open_track.assert_called_once_with(briefing.view.data["song"]["url"].rsplit("/", 1)[1])
 
     def test_attachments_can_be_opened_and_saved(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -169,7 +305,12 @@ class PopupPageTest(unittest.TestCase):
             patcher = mock.patch.object(api, name, return_value=value)
             patcher.start()
             self.addCleanup(patcher.stop)
-        run_js(self.page, "speech = {input: true, output: true}")
+        run_js(self.page, "speech = {input: true, output: true}; readAloud = true; updateSpeakButton()")
+        self.addCleanup(run_js, self.page, "readAloud = false; setSpeaking(false)")
+        store = MemoryStore()
+        patcher = mock.patch.object(api, "default_store", return_value=store)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         return speech_input, speech_output
 
     def test_voice_message_is_sent_and_reply_spoken(self):
@@ -187,6 +328,42 @@ class PopupPageTest(unittest.TestCase):
         self.assertTrue(wait_until(lambda: speech_output.speak.called))
         speech_output.speak.assert_called_once_with("Hier sind die Systeminfos.")
         self.assertTrue(wait_until(lambda: run_js(self.page, RECORD_LABEL) == "🎤"))
+
+    def test_typed_message_is_read_aloud_when_switched_on(self):
+        _speech_input, speech_output = self._patch_speech()
+        self._send("system")
+        self.assertTrue(wait_until(lambda: speech_output.speak.called))
+        speech_output.speak.assert_called_once_with("Hier sind die Systeminfos.")
+
+    def test_speak_button_switches_read_aloud_off_and_on(self):
+        _speech_input, speech_output = self._patch_speech()
+        self.assertEqual(run_js(self.page, SPEAK_BUTTON), [False, "🔊", "icon-button"])
+        run_js(self.page, SPEAK)
+        self.assertTrue(wait_until(lambda: api.default_store().get(api.READ_ALOUD) is False))
+        self.assertEqual(run_js(self.page, SPEAK_BUTTON), [False, "🔇", "icon-button muted"])
+        self._send("system")
+        speech_output.speak.assert_not_called()
+        run_js(self.page, SPEAK)
+        self.assertTrue(wait_until(lambda: api.default_store().get(api.READ_ALOUD) is True))
+        self.assertEqual(run_js(self.page, SPEAK_BUTTON)[1], "🔊")
+
+    def test_speak_button_interrupts_reading(self):
+        _speech_input, speech_output = self._patch_speech()
+        events.publish(SPEECH_OUTPUT, {"speaking": True})
+        self.assertTrue(wait_until(lambda: run_js(self.page, SPEAK_BUTTON)[1] == "⏹"))
+        self.assertIn("speaking", run_js(self.page, SPEAK_BUTTON)[2])
+        self.assertEqual(run_js(self.page, "Avatar.state"), "speaking")
+        run_js(self.page, SPEAK)
+        self.assertTrue(wait_until(lambda: speech_output.stop.called))
+        self.assertEqual(run_js(self.page, SPEAK_BUTTON)[1], "🔊")   # Vorlesen bleibt an, nur unterbrochen
+        self.assertIsNone(api.default_store().get(api.READ_ALOUD))
+        events.publish(SPEECH_OUTPUT, {"speaking": False})
+
+    def test_speak_button_hidden_without_speech_output(self):
+        self._patch_speech()
+        run_js(self.page, "speech = {input: true, output: false}; updateSpeakButton()")
+        self.assertTrue(run_js(self.page, SPEAK_BUTTON)[0])
+        run_js(self.page, "speech = {input: true, output: true}; updateSpeakButton()")
 
     def test_escape_cancels_recording(self):
         speech_input, _speech_output = self._patch_speech()
@@ -241,7 +418,9 @@ class PopupPageTest(unittest.TestCase):
         self.assertTrue(run_js(self.page, "isNearBottom()"))
 
     def test_long_reply_is_shown_from_its_start(self):
-        run_js(self.page, "scrollToBottom(); showReply({text: 'Anfang\n\n' + 'Absatz\n\n'.repeat(200)})")
+        # \\n: der Zeilenumbruch muss im JavaScript-String als Escape ankommen, sonst ist das Skript ungültig
+        run_js(self.page, "scrollToBottom(); showReply({text: 'Anfang\\n\\n' + 'Absatz\\n\\n'.repeat(200)})")
+        self.assertTrue(run_js(self.page, "Array.from(document.querySelectorAll('.message')).pop().textContent.startsWith('Anfang')"))
         visible = run_js(self.page, """(() => { const m = Array.from(document.querySelectorAll('.message')).pop();
           return m.offsetTop >= chatHistory.scrollTop && m.offsetTop < chatHistory.scrollTop + 10; })()""")
         self.assertTrue(visible)
@@ -252,6 +431,82 @@ class PopupPageTest(unittest.TestCase):
         self.assertEqual(run_js(self.page, frame_display), "none")
         run_js(self.page, "document.getElementById('chat-max-button').click()")
         self.assertNotEqual(run_js(self.page, frame_display), "none")
+
+    def test_chat_maximize_after_dragging_splitter_fills_height(self):
+        # Nach dem Ziehen hat der Chat flex-grow < 1 - allein muss er trotzdem die ganze Höhe bekommen,
+        # sonst rutscht er beim Ausblenden der Ansicht nach oben.
+        chat_grow = "getComputedStyle(document.getElementById('chat-panel')).flexGrow"
+        run_js(self.page, "setSplit(0.4)")
+        try:
+            run_js(self.page, "document.getElementById('chat-max-button').click()")
+            self.assertEqual(run_js(self.page, chat_grow), "1")
+            run_js(self.page, "document.getElementById('chat-max-button').click()")
+            self.assertEqual(run_js(self.page, chat_grow), "0.6")   # Aufteilung gilt wieder
+        finally:
+            run_js(self.page, "setSplit(null)")
+
+
+class ProactiveAlertTest(unittest.TestCase):
+    """Große Einblendung (frontend/proactive_alert.js) - im geöffneten Popup, damit die Seite ihre echte
+    Größe hat. Klick beendet jeweils die 10 Sekunden Lesezeit."""
+
+    @classmethod
+    def setUpClass(cls):
+        PopupPageTest.setUpClass.__func__(cls)
+        cls.popup.setAttribute(Qt.WA_DontShowOnScreen, True)
+        cls.popup.show_at(QPoint(1500, 900))
+        if not wait_until(lambda: not run_js(cls.page, "document.hidden") and run_js(cls.page, "innerHeight") > 300):
+            raise TimeoutError("Popup nicht geöffnet")
+
+    @classmethod
+    def tearDownClass(cls):
+        PopupPageTest.tearDownClass.__func__(cls)
+
+    def js(self, script):
+        return run_js(self.page, script)
+
+    def wait_open(self):
+        self.assertTrue(wait_until(lambda: self.js(ALERT_OPEN)))
+
+    def dismiss(self):
+        self.js(ALERT_CLICK)
+        self.assertTrue(wait_until(lambda: not self.js(ALERT_THERE)))
+
+    def test_shows_mark_then_message_then_lands_in_chat(self):
+        self.js("showReply({text: '**Hallo** Welt', proactive: true, title: '<b>Termin</b>'})")
+        count = len(self.js(MESSAGES))
+        self.assertTrue(self.js(ALERT_THERE))
+        self.assertEqual(self.js("document.querySelector('.alert-mark').textContent"), "!")
+        self.assertFalse(self.js(ALERT_OPEN))    # erst nur das Ausrufezeichen
+        self.assertEqual(self.js(LAST_VISIBILITY), "hidden")
+
+        self.wait_open()
+        self.assertEqual(self.js(ALERT_TITLE), "<b>Termin</b>")   # als Text, nicht als HTML
+        self.assertIn("<strong>Hallo</strong>", self.js(ALERT_BODY))
+        self.assertTrue(self.js(ALERT_MORE_HIDDEN))               # passt, also kein Verweis
+
+        self.dismiss()
+        self.assertEqual(len(self.js(MESSAGES)), count)           # die Nachricht bleibt im Chat
+        self.assertEqual(self.js(LAST_VISIBILITY), "visible")
+
+    def test_points_to_chat_when_text_does_not_fit(self):
+        self.js("showReply({text: 'Absatz\\n\\n'.repeat(200), proactive: true, title: 'Lang'})")
+        self.wait_open()
+        self.assertFalse(self.js(ALERT_MORE_HIDDEN))
+        self.dismiss()
+
+    def test_works_without_animations_in_still_theme(self):
+        # "Nachhaltig" schaltet alle Animationen ab - die Phasen müssen trotzdem durchlaufen.
+        self.js("Appearance.applyTheme('eco', false)")
+        self.addCleanup(self.js, "Appearance.applyTheme('night', false)")
+        self.js("showReply({text: 'Hallo', proactive: true, title: 'Termin'})")
+        mark = "getComputedStyle(document.querySelector('.alert-mark'))"
+        self.assertEqual(self.js(f"{mark}.animationName"), "none")
+        self.assertEqual(self.js(f"{mark}.opacity"), "1")
+        self.wait_open()
+        self.assertEqual(self.js(f"{mark}.opacity"), "0")
+        self.assertEqual(self.js("getComputedStyle(document.querySelector('.alert-content')).opacity"), "1")
+        self.dismiss()
 
 
 class SettingsPanelTest(unittest.TestCase):
@@ -268,7 +523,8 @@ class SettingsPanelTest(unittest.TestCase):
     def setUp(self):
         self.store = MemoryStore()
         for name, settings in (("_settings", AssistantSettings(self.store)),
-                               ("_proactive_settings", ProactiveSettings(self.store))):
+                               ("_proactive_settings", ProactiveSettings(self.store)),
+                               ("_travel_settings", TravelSettingsForm(self.store))):
             patcher = mock.patch.object(api, name, return_value=settings)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -299,15 +555,67 @@ class SettingsPanelTest(unittest.TestCase):
         self.open()
         self.js("document.querySelector('#settings-tabs [data-tab=proactive]').click()")
         self.assertEqual(self.js("Array.from(document.querySelectorAll('[data-tab=proactive] .settings-group'))"
-                                 ".map(g => g.dataset.group)"), ["general", "mail", "tasks", "calendar"])
+                                 ".map(g => g.dataset.group)"), ["general", "morning", "mail", "tasks", "calendar"])
+        self.assertEqual(self.js("document.querySelector('[data-group=morning] [data-key=time] input').value"),
+                         "07:00")
         self.js("""
           document.querySelector('[data-group=general] [data-key=quiet_from] input').value = '21:30';
           document.querySelector('[data-tab=proactive] [data-group=mail] [data-key=criteria] textarea').value = 'Uni';
+          document.querySelector('[data-group=morning] [data-key=enabled] input').click();
+          document.querySelector('[data-group=morning] [data-key=weather_location] textarea').value = 'Berlin,DE';
+          document.querySelector('[data-group=morning] [data-key=stock_symbols] textarea').value = 'IBM';
+          document.querySelector('[data-group=morning] [data-key=music_genre] select').value = 'jazz';
           document.getElementById('settings-save').click();""")
         self.assertTrue(wait_until(lambda: self.js("document.getElementById('settings-panel').hidden")))
         settings = ProactiveSettings(self.store)
         self.assertEqual(settings.values("general")["quiet_from"], "21:30")
         self.assertEqual(settings.values("mail")["criteria"], "Uni")
+        self.assertEqual(settings.values("morning"), {
+            "enabled": True, "time": "07:00", "weather_location": "Berlin,DE", "stock_symbols": "IBM",
+            "music_genre": "jazz",
+        })
+
+    def test_travel_tab_saves_decimal_values(self):
+        self.open()
+        self.js("document.querySelector('#settings-tabs [data-tab=travel]').click()")
+        self.assertEqual(self.js("Array.from(document.querySelectorAll('[data-tab=travel] .settings-group'))"
+                                 ".map(g => g.dataset.group)"),
+                         ["general", "transit", "car", "bike_walk", "weather", "reminder", "fares"])
+        self.js("""
+          document.querySelector('[data-tab=travel] [data-key=home_address] textarea').value = 'Hauptstraße 1, Mannheim';
+          document.querySelector('[data-tab=travel] [data-key=consumption] input').value = '6.5';
+          document.querySelector('[data-tab=travel] [data-key=train_transfers] select').value = '0';
+          document.querySelector('[data-tab=travel] [data-key=modes] input[value=taxi]').checked = false;
+          document.getElementById('settings-save').click();""")
+        self.assertTrue(wait_until(lambda: self.js("document.getElementById('settings-panel').hidden")))
+        settings = TravelSettings.from_preferences(self.store)
+        self.assertEqual((settings.consumption, settings.train_transfers), (6.5, 0))
+        self.assertEqual(settings.modes, ("train", "bike", "foot", "car"))   # Taxi abgewählt
+        self.assertEqual(self.store.get("travel_home_address"), "Hauptstraße 1, Mannheim")
+
+    def test_keys_tab_shows_only_whether_a_key_is_set(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        env = Path(folder.name) / ".env"
+        env.write_text("GEMINI_API_KEY=geheimer-gemini-key\nPDA_SMTP_HOST=smtp.example.com\n", encoding="utf-8")
+        patcher = mock.patch.object(api_keys.config, "ENV_FILE", env)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.open()
+        self.js("document.querySelector('#settings-tabs [data-tab=keys]').click()")
+        self.addCleanup(self.js, "showSettingsTab('answer')")
+        self.assertNotIn("geheimer-gemini-key", self.js("document.documentElement.outerHTML"))   # nie im Frontend
+        badge = "document.querySelector('[data-key={}] .settings-badge').textContent"
+        self.assertEqual(self.js(badge.format("GEMINI_API_KEY")), "gespeichert")
+        self.assertEqual(self.js(badge.format("PDA_ORS_KEY")), "fehlt")
+        self.assertEqual(self.js("document.querySelector('[data-key=GEMINI_API_KEY] input[type=password]').value"), "")
+        self.js("""
+          document.querySelector('[data-key=PDA_ORS_KEY] input').value = 'neuer-ors-key';
+          document.querySelector('[data-key=GEMINI_API_KEY] input[type=checkbox]').click();
+          document.getElementById('settings-save').click();""")
+        self.assertTrue(wait_until(lambda: self.js("document.getElementById('settings-panel').hidden")))
+        self.assertEqual(env.read_text(encoding="utf-8"),
+                         "GEMINI_API_KEY=\nPDA_SMTP_HOST=smtp.example.com\nPDA_ORS_KEY=neuer-ors-key\n")
 
     def test_save_changes_and_confirm_in_chat(self):
         self.open()

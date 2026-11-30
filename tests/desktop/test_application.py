@@ -4,17 +4,18 @@ import time
 import unittest
 from unittest import mock
 
-from PyQt5.QtCore import QObject, QRect, QUrl, pyqtSignal
+from PyQt5.QtCore import QEvent, QObject, QRect, QUrl, pyqtSignal
 from PyQt5.QtWidgets import QSystemTrayIcon
 
 from tests.qt_helpers import qt_app, wait_until
 
 from backend import api, config
-from backend.desktop.application import Application, ProactiveTrigger, create_popup, forward_proactive_notices
+from backend.desktop.application import (Application, ProactiveTrigger, create_popup, forward_proactive_notices,
+                                         forward_speech_stop, open_when_page_loaded)
 from backend.desktop.popup_window import PopupWindow, popup_geometry
 from backend.desktop.tray_icon import TrayIcon
 from backend.desktop.web_view import WebView
-from backend.events import PROACTIVE_NOTICE, EventBus, events
+from backend.events import PROACTIVE_NOTICE, STOP_SPEAKING, EventBus, events
 
 
 def settle(seconds: float = 0.3) -> None:
@@ -28,13 +29,14 @@ class CreatePopupTest(unittest.TestCase):
     def test_popup_contains_web_view_with_api_functions(self):
         qt_app()
         popup = create_popup()
+        self.addCleanup(qt_app().sendPostedEvents, None, QEvent.DeferredDelete)   # läuft als letztes
         self.addCleanup(popup.content.deleteLater)
         self.addCleanup(popup.content.close_bridge)
         self.assertIsInstance(popup, PopupWindow)
         self.assertIsInstance(popup.content, WebView)
         script = popup.content.page().scripts().findScript("python-bridge").sourceCode()
         self.assertTrue(callable(api.chat))
-        self.assertIn('["cancel_recording", "chat", "enlarge_popup", "get_settings", "list_models", "open_attachment", "open_link", "proactive_message", "render_view", "reset_settings", "save_attachment", "save_settings", "select_model", "speak", "speech_support", "start_recording", "start_view", "stop_recording", "stop_speaking"]', script)
+        self.assertIn('["cancel_recording", "chat", "companion_models", "complete_task_from_view", "delete_chat", "enlarge_popup", "get_settings", "list_chats", "list_models", "loading_status", "new_chat", "open_attachment", "open_chat", "open_link", "preview_voice", "proactive_message", "read_aloud", "refresh_view", "render_view", "reset_settings", "save_attachment", "save_settings", "select_model", "set_read_aloud", "speak", "speech_support", "start_recording", "start_view", "stop_recording", "stop_speaking"]', script)
         expected = QUrl.fromLocalFile(str(config.POPUP_PAGE))
         self.assertTrue(wait_until(lambda: popup.content.url() == expected))
 
@@ -47,7 +49,13 @@ class ApplicationTest(unittest.TestCase):
         monitor.start()
         self.addCleanup(monitor.stop)
         self.application = Application(self.qt_app)
-        self.addCleanup(self.application.shutdown)
+        self.addCleanup(self._shutdown)
+
+    def _shutdown(self):
+        self.application.shutdown()
+        # deleteLater() sofort ausführen: Sonst zerstört Qt die WebViews erst, während der
+        # nächste Test seine Seite lädt - das bremst deren Laden um Sekunden.
+        self.qt_app.sendPostedEvents(None, QEvent.DeferredDelete)
 
     def test_app_keeps_running_without_windows(self):
         self.assertFalse(self.qt_app.quitOnLastWindowClosed())
@@ -104,6 +112,20 @@ class ApplicationTest(unittest.TestCase):
         self.assertEqual(self.application.popup.size(), normal)
         self.application.popup.hide()
 
+    def test_page_is_zoomed_to_the_screen(self):
+        from backend.desktop.layout import ui_scale
+        popup = self.application.popup
+        popup.show_at_cursor()
+        available = popup._screen().availableGeometry()
+        self.assertAlmostEqual(popup.content.zoomFactor(), ui_scale(available.width(), available.height()), places=2)
+        popup.hide()
+
+    def test_screen_change_adapts_popup_and_companion(self):
+        # Beamer angesteckt, dupliziert, Auflösung oder Skalierung geändert (backend/desktop/screens.py)
+        with mock.patch.object(self.application.popup, "adapt_to_screens") as adapt:
+            self.application.screens.changed.emit()
+        adapt.assert_called_once_with()
+
     def test_shutdown_hides_tray(self):
         self.application.shutdown()
         self.assertFalse(self.application.tray.isVisible())
@@ -144,6 +166,45 @@ class ForwardProactiveNoticesTest(unittest.TestCase):
         self.addCleanup(forward_proactive_notices(self.tray, self.popup, self.bus, open_popup=False))
         self.bus.publish(PROACTIVE_NOTICE, {"title": "T", "text": "Hallo"})
         self.assertEqual(self.notices, [("T", "Hallo", config.PROACTIVE_NOTICE_MS)])
+        self.assertEqual(self.opened, [])
+
+
+class ForwardSpeechStopTest(unittest.TestCase):
+    def test_stop_notification_stops_speaking(self):
+        bus = EventBus()
+        with mock.patch.object(api, "stop_speaking") as stop:
+            unsubscribe = forward_speech_stop(bus)
+            bus.publish("anderes_ereignis", None)
+            stop.assert_not_called()
+            bus.publish(STOP_SPEAKING, None)
+            stop.assert_called_once()
+            unsubscribe()
+            bus.publish(STOP_SPEAKING, None)
+            stop.assert_called_once()
+
+
+class FakeContent(QObject):
+    loadFinished = pyqtSignal(bool)
+
+
+class OpenWhenPageLoadedTest(unittest.TestCase):
+    def setUp(self):
+        qt_app()
+        self.popup = FakePopup()
+        self.popup.content = FakeContent()
+        self.opened = []
+        self.popup.show_requested.connect(lambda: self.opened.append(True))
+
+    def test_opens_once_after_page_has_loaded(self):
+        open_when_page_loaded(self.popup, open_popup=True)
+        self.assertEqual(self.opened, [])
+        self.popup.content.loadFinished.emit(True)
+        self.popup.content.loadFinished.emit(True)
+        self.assertEqual(self.opened, [True])
+
+    def test_stays_closed_when_switched_off(self):
+        open_when_page_loaded(self.popup, open_popup=False)
+        self.popup.content.loadFinished.emit(True)
         self.assertEqual(self.opened, [])
 
 

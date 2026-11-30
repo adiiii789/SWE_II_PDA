@@ -1,10 +1,14 @@
 """api.get_settings / save_settings / reset_settings - mit Speicher im Arbeitsspeicher statt APPDATA."""
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from backend import api
 from backend.assistant.settings import ANSWER_KEY, AssistantSettings
+from backend.assistant.skills.travel.settings import TravelSettingsForm
 from backend.proactive_settings import ProactiveSettings
+from backend.speech import Voice
+from backend.voice_settings import VoiceSettings
 from tests.assistant.test_settings import MemoryStore
 
 
@@ -12,10 +16,35 @@ class SettingsApiTest(unittest.TestCase):
     def setUp(self):
         self.store = MemoryStore()
         for name, settings in (("_settings", AssistantSettings(self.store)),
-                               ("_proactive_settings", ProactiveSettings(self.store))):
+                               ("_proactive_settings", ProactiveSettings(self.store)),
+                               ("_voice_settings", VoiceSettings(self.store, Path(__file__).parent / "keine-stimmen", "de_DE-pavoque-low")),
+                               ("_travel_settings", TravelSettingsForm(self.store))):
             patcher = mock.patch.object(api, name, return_value=settings)
             patcher.start()
             self.addCleanup(patcher.stop)
+        self.stop_patches = mock.patch.stopall
+
+    def test_travel_settings_are_saved_and_reset(self):
+        form = api.save_settings({"travel": {"reminder": {"reminder_minutes": 20}, "general": {"home_address": "Daheim"}}})
+        reminder = next(group for group in form["travel"] if group["id"] == "reminder")
+        self.assertEqual(reminder["values"]["reminder_minutes"], 20)
+        reset = next(group for group in api.reset_settings()["travel"] if group["id"] == "reminder")
+        self.assertEqual(reset["values"]["reminder_minutes"], 15)
+        self.assertEqual(self.store.get("travel_home_address"), "Daheim")
+
+    def test_invalid_travel_value_saves_nothing(self):
+        with self.assertRaises(ValueError):
+            api.save_settings({"proactive": {"mail": {"criteria": "Uni"}}, "travel": {"car": {"fuel": "kerosin"}}})
+        self.assertEqual(self.store.values, {})
+
+    def test_travel_form_knows_missing_keys(self):
+        self.stop_patches()
+        with mock.patch.object(api, "default_store", return_value=self.store):
+            form = api._travel_settings.__wrapped__().form()   # ungecacht, mit dem Speicher des Tests
+        general = next(group for group in form if group["id"] == "general")
+        weather = next(group for group in form if group["id"] == "weather")
+        self.assertFalse(general["available"])   # Adressen brauchen openrouteservice - die Tests haben keinen Key
+        self.assertTrue(weather["available"])                               # braucht keinen Key
 
     def test_proactive_settings_are_saved_and_reset(self):
         form = api.save_settings({"proactive": {"mail": {"criteria": "Uni"}}})
@@ -32,6 +61,23 @@ class SettingsApiTest(unittest.TestCase):
     def test_invalid_proactive_value_saves_nothing(self):
         with self.assertRaises(ValueError):
             api.save_settings({"answer": {"tone": "sachlich"}, "proactive": {"general": {"quiet_from": "25:00"}}})
+        self.assertEqual(self.store.values, {})
+
+    def test_voice_is_saved_and_reset(self):
+        form = api.save_settings({"voice": {"voice": "de_DE-thorsten-high", "speed": "schnell"}})
+        self.assertEqual(form["voice"]["values"], {"voice": "de_DE-thorsten-high", "speed": "schnell"})
+        self.assertEqual(api.reset_settings()["voice"]["values"]["voice"], "standard")
+
+    def test_invalid_voice_saves_nothing(self):
+        with self.assertRaises(ValueError):
+            api.save_settings({"answer": {"tone": "sachlich"}, "voice": {"voice": "de_DE-jemand-low"}})
+        self.assertEqual(self.store.values, {})
+
+    def test_preview_speaks_unsaved_voice(self):
+        output = mock.Mock()
+        with mock.patch.object(api, "_speech_output", return_value=output):
+            api.preview_voice({"voice": "de_DE-thorsten_emotional-medium:sleepy"})
+        self.assertEqual(output.speak.call_args.args[1], Voice("de_DE-thorsten_emotional-medium", "sleepy", 1.0))
         self.assertEqual(self.store.values, {})
 
     def test_internal_tools_are_not_offered_in_settings(self):
