@@ -22,7 +22,7 @@
 // Sparsam: höchstens 30 Bilder pro Sekunde, kleine Fläche, nichts zeichnen, solange das Fenster
 // verborgen ist. Das Gesicht wird nur neu gemalt, wenn sich daran etwas geändert hat.
 
-const Companion = (() => {
+function createCompanion() {
   const FRAME_MS = 1000 / 30;
   const TAU = Math.PI * 2;
   // Farbe der Augen, Ohrringe, Antennenspitze und des Schweberings je Zustand
@@ -1103,6 +1103,19 @@ const Companion = (() => {
   }
 
   return {pointer: setPointer, setState, gesture, setAccent, resume, drive, get state() { return state; }};
+}
+
+// Ohne WebGL (Rechner ohne passende Grafik, z. B. der GitHub-Runner) wirft schon new THREE.WebGLRenderer.
+// Dann bleibt die Fläche leer, aber Python findet trotzdem ein Companion, dessen Aufrufe nichts tun.
+const Companion = (() => {
+  try {
+    return createCompanion();
+  } catch (error) {
+    console.error("3D-Begleiter nicht verfügbar:", error);
+    const ignore = () => {};
+    return {pointer: ignore, setState: ignore, gesture: ignore, setAccent: ignore, resume: ignore, drive: ignore,
+            state: "idle"};
+  }
 })();
 // const landet nicht auf window - Python ruft aber "window.Companion && Companion...." auf
 // (backend/desktop/companion_window.py: drive, pointer, resume)
