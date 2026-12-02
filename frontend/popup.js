@@ -7,6 +7,7 @@ const inputForm = document.getElementById("input-form");
 const messageInput = document.getElementById("message-input");
 const modelSelect = document.getElementById("model-select");
 const recordButton = document.getElementById("record-button");
+const speakButton = document.getElementById("speak-button");
 const chatPanel = document.getElementById("chat-panel");
 const splitter = document.getElementById("splitter");
 const chatMaxButton = document.getElementById("chat-max-button");
@@ -16,6 +17,7 @@ const chatScroll = document.getElementById("chat-scroll");
 
 // Sprache (backend/speech.py): was verfügbar ist, kommt von speech_support().
 let speech = {input: false, output: false};
+let readAloud = true;       // Antworten vorlesen? (Präferenz im Backend, Lautsprecher-Knopf in der Chatleiste)
 let recordState = "idle";   // "idle" | "recording" | "transcribing"
 let replyPending = false;   // Bridge-Aufrufe laufen nacheinander - während chat() keine Aufnahme starten
 
@@ -39,7 +41,7 @@ const SNAP_PX = 32;        // so nah an der Eingabe rastet die Ansicht ganz unte
 let viewSize = null;
 let manualSplit = false;
 
-let speaking = false;       // liest gerade vor (nur für den Avatar)
+let speaking = false;       // liest gerade vor - meldet das Backend (Ereignis speech_output)
 let viewHtml = "";          // zuletzt gezeigte Ansicht - bei Design-Wechsel neu eingefärbt
 let viewTaskState = {};     // in dieser Ansicht abgehakt/geöffnet: Aufgaben-ID -> erledigt
 let viewUiState = null;     // Reiter und Scrollpositionen der Ansicht - bleiben beim Aktualisieren erhalten
@@ -51,16 +53,15 @@ const VIEW_REDRAW_MS = 10 * 60000;  // spätestens dann auch ohne geänderte Dat
 // Zeigt fertig gerendertes HTML (aus frontend/templates/, vom Backend gerendert) im iframe an,
 // in den Farben des gewählten Designs (appearance.js). Neues HTML = neue Ansicht, frische Daten.
 // refreshed: dieselbe Ansicht mit frischen Daten - Reiter und Scrollpositionen bleiben.
-// briefing: Morning-Briefing oder Reiseplan (Antwort mit "Anzeigen"-Knopf) - weitere Hintergrundmeldungen
-// verdrängen sie dann nicht.
-function showView(html, refreshed = false, briefing = false) {
+// briefing: Morning-Briefing - weitere Hintergrundmeldungen verdrängen es nicht (showReply).
+function showView(html, {refreshed = false, briefing = false} = {}) {
+  briefingActive = briefing;
   if (html !== viewHtml) {
     viewTaskState = {};
     viewSize = null;   // bis die neue Ansicht ihre Höhe meldet, bleibt die bisherige Aufteilung
     if (!refreshed) viewUiState = null;
   }
   viewHtml = html;
-  briefingActive = briefing;
   viewVersion++;
   viewShownAt = Date.now();
   viewFrame.srcdoc = withViewState(Appearance.themedHtml(html));
@@ -98,7 +99,7 @@ async function refreshView() {
     return;   // z. B. offline: bisherige Anzeige bleibt
   }
   if (!html || version !== viewVersion || replyPending) return;
-  if (viewContent(html) !== viewContent(viewHtml) || Date.now() - shownAt > VIEW_REDRAW_MS) showView(html, true);
+  if (viewContent(html) !== viewContent(viewHtml) || Date.now() - shownAt > VIEW_REDRAW_MS) showView(html, {refreshed: true});
 }
 
 // Klicks in der Ansicht (frontend/templates/dashboard.html.j2): Das iframe ist abgeschottet und
@@ -326,15 +327,11 @@ function addAttachments(message, attachments) {
   message.appendChild(list);
 }
 
-// Antwort des Assistenten anzeigen: {"text", "html", "attachments"} - aus chat() oder als Push vom Backend.
-// Proaktive Meldungen (backend/proactive.py) haben zusätzlich "proactive": true und "title".
-function showReply(reply) {
+// Chat-Blase einer Antwort bauen (ohne sie einzublenden) - für neue Antworten und gespeicherte Chats.
+// time: Zeitpunkt der Meldung (ISO, aus backend/chat_history.py); fehlt er, gilt jetzt.
+function createReply(reply) {
   const message = createMessage(reply.text, "assistant");
-  tellCompanion(reply.proactive ? "proactive" : "reply");
-  if (reply.proactive) {
-    markProactive(message, reply.title);
-    Avatar.flash();
-  }
+  if (reply.proactive) markProactive(message, reply.title, reply.time);
   if (reply.attachments && reply.attachments.length) addAttachments(message, reply.attachments);
   if (reply.html && reply.view_button) {
     message.classList.add("with-view-action");
@@ -344,27 +341,74 @@ function showReply(reply) {
     button.textContent = reply.view_button;
     button.addEventListener("click", () => {
       if (chatMaximized) toggleChatMaximized();
-      showView(reply.html, false, true);
+      showView(reply.html, {briefing: true});
       viewFrame.focus();
     });
     message.appendChild(button);
   }
+  return message;
+}
+
+// Antwort des Assistenten anzeigen: {"text", "html", "attachments"} - aus chat() oder als Push vom Backend.
+// Proaktive Meldungen (backend/proactive.py) haben zusätzlich "proactive": true und "title".
+function showReply(reply) {
+  const message = createReply(reply);
+  tellCompanion(reply.proactive ? "proactive" : "reply");
+  if (reply.proactive) Avatar.flash();
   appendToChat(message);   // erst komplett aufbauen, dann einblenden - so stimmt die Scrollposition
   if (reply.html && (reply.view_button || !reply.proactive || !briefingActive)) {
     if (reply.view_button && !reply.proactive && chatMaximized) toggleChatMaximized();
-    showView(reply.html, false, Boolean(reply.view_button));
+    showView(reply.html, {briefing: Boolean(reply.view_button)});
   }
   if (reply.proactive) ProactiveAlert.show(message, reply.title || "Meldung", reply.text);
 }
 
 // Kennzeichnung "meldet sich von selbst" über der Nachricht - Titel nur als Text, nie als HTML.
-function markProactive(message, title) {
+function markProactive(message, title, time) {
   message.classList.add("proactive");
   const label = document.createElement("div");
   label.className = "proactive-label";
-  const time = new Date().toLocaleTimeString("de-DE", {hour: "2-digit", minute: "2-digit"});
-  label.textContent = `🔔 ${title || "Meldung"} · ${time}`;
+  label.textContent = `🔔 ${title || "Meldung"} · ${formatChatTime(time ? new Date(time) : new Date())}`;
   message.prepend(label);
+}
+
+// "14:05" für heute, sonst "24.11., 14:05" (gespeicherte Chats)
+function formatChatTime(date) {
+  if (isNaN(date)) return "";
+  const clock = date.toLocaleTimeString("de-DE", {hour: "2-digit", minute: "2-digit"});
+  if (date.toDateString() === new Date().toDateString()) return clock;
+  return `${date.toLocaleDateString("de-DE", {day: "2-digit", month: "2-digit"})}, ${clock}`;
+}
+
+// --- Gespeicherte Chats (frontend/chats.js) ---------------------------------------------------
+const GREETING = 'Hallo! Frag mich etwas oder schreib "hilfe" für die festen Befehle.';
+
+function clearChat() {
+  while (chatHistory.firstChild) chatHistory.removeChild(chatHistory.firstChild);
+  pendingBubble = null;
+  stickToBottom = true;
+  visibleBottom = 0;
+  onChatScroll();
+}
+
+// Neuer Chat: leerer Verlauf mit Begrüßung, oben wieder die Startansicht
+function showNewChat() {
+  clearChat();
+  addMessage(GREETING, "assistant");
+  start_view().then(html => showView(html)).catch(() => {});
+}
+
+// Gespeicherten Chat zeigen (open_chat in backend/api.py): Nachrichten ohne Animation und ohne
+// Begleiter-Gesten; Antworten mit eigener Ansicht behalten ihren "Anzeigen"-Knopf.
+function showSavedChat(saved) {
+  clearChat();
+  for (const message of saved.messages) {
+    chatHistory.appendChild(message.role === "user" ? createMessage(message.text, "user") : createReply(message));
+  }
+  if (!saved.messages.length) addMessage(GREETING, "assistant");
+  scrollToBottom();
+  onChatScroll();
+  start_view().then(html => showView(html)).catch(() => {});
 }
 
 // "denkt nach …" unter der Nachricht des Nutzers; zeigt auch, welches Werkzeug gerade läuft
@@ -414,8 +458,8 @@ function showToolActivity(activity) {
   if (isNearBottom()) scrollToBottom();
 }
 
-// spoken: Nachricht kam per Spracheingabe - dann wird die Antwort vorgelesen.
-async function submitText(text, spoken = false) {
+// Ist Vorlesen an (Lautsprecher-Knopf), wird die Antwort vorgelesen - getippt wie gesprochen.
+async function submitText(text) {
   if (modelSelect.disabled) {
     messageInput.value = text;
     return;
@@ -429,18 +473,10 @@ async function submitText(text, spoken = false) {
   updateRecordButton();
   try {
     const reply = await chat(text);
+    if (reply.new_chat) clearChat();   // "neu": neuer gespeicherter Chat (backend/chat_history.py)
     showReply(reply);
     if (/^modell(?:e$|\s)/i.test(text)) await loadModels();
-    if (spoken && speech.output && reply.text) {
-      speaking = true;
-      updateAgentState();
-      try {
-        await speak(reply.text);
-      } finally {
-        speaking = false;
-        updateAgentState();
-      }
-    }
+    if (readAloud && speech.output && reply.text) await speak(reply.text);   // kehrt sofort zurück
   } catch (error) {
     addMessage(error.message, "error");
   } finally {
@@ -496,7 +532,7 @@ async function toggleRecording() {
       addMessage(error.message, "error");
     }
     setRecordState("idle");
-    if (text) await submitText(text, true);
+    if (text) await submitText(text);
     else addMessage("Ich habe nichts verstanden.", "error");
   }
 }
@@ -512,7 +548,49 @@ async function onKeyDown(event) {
       addMessage(error.message, "error");
     }
   }
-  if (speech.output) stop_speaking().catch(() => {});
+  if (speech.output) stopSpeaking();
+}
+
+// Lautsprecher-Knopf: zeigt, ob vorgelesen wird (an/aus); während des Vorlesens wird er zum Stopp-Knopf.
+function updateSpeakButton() {
+  speakButton.hidden = !speech.output;
+  speakButton.classList.toggle("speaking", speaking);
+  speakButton.classList.toggle("muted", !readAloud && !speaking);
+  speakButton.setAttribute("aria-pressed", String(readAloud));
+  speakButton.textContent = speaking ? "⏹" : readAloud ? "🔊" : "🔇";
+  speakButton.title = speaking ? "Vorlesen unterbrechen (Escape)"
+    : readAloud ? "Vorlesen ausschalten" : "Vorlesen einschalten";
+}
+
+function setSpeaking(value) {
+  speaking = Boolean(value);
+  updateSpeakButton();
+  updateAgentState();
+}
+
+// Sofort über den EventBus (auch während chat() den Bridge-Thread belegt), dazu über die Bridge,
+// falls die Seite ohne Application läuft - doppelt anhalten schadet nicht.
+function stopSpeaking() {
+  if (window.notifyPython) notifyPython("stop_speaking", null);
+  stop_speaking().catch(() => {});
+}
+
+async function onSpeakButton() {
+  if (speaking) {
+    setSpeaking(false);   // gleich zurückmelden; das Backend bestätigt mit speech_output
+    stopSpeaking();
+    return;
+  }
+  const wanted = !readAloud;
+  readAloud = wanted;
+  updateSpeakButton();
+  try {
+    readAloud = await set_read_aloud(wanted);
+  } catch (error) {
+    readAloud = !wanted;
+    addMessage(`Vorlesen nicht umgeschaltet: ${error.message}`, "error");
+  }
+  updateSpeakButton();
 }
 
 async function loadSpeechSupport() {
@@ -521,7 +599,13 @@ async function loadSpeechSupport() {
   } catch (error) {
     speech = {input: false, output: false};
   }
+  try {
+    readAloud = await read_aloud();
+  } catch (error) {
+    readAloud = true;
+  }
   recordButton.hidden = !speech.input;
+  updateSpeakButton();
 }
 
 // Sprachmodelle in die Auswahl laden, getrennt nach lokal, Gemini und Claude-Abo.
@@ -696,7 +780,7 @@ async function changeModel() {
 }
 
 inputForm.addEventListener("submit", sendMessage);
-document.addEventListener("appearancechange", () => { if (viewHtml) showView(viewHtml, false, briefingActive); });
+document.addEventListener("appearancechange", () => { if (viewHtml) showView(viewHtml, {briefing: briefingActive}); });
 window.addEventListener("message", onViewMessage);   // Klicks in der Ansicht (Aufgaben, Mails)
 modelSelect.addEventListener("change", changeModel);
 window.addEventListener("focus", () => {
@@ -707,6 +791,7 @@ setInterval(() => { if (document.hasFocus()) refreshView(); }, VIEW_REFRESH_MS /
 chatHistory.addEventListener("click", onChatClick);
 window.addEventListener("message", onBriefingLink);
 recordButton.addEventListener("click", toggleRecording);
+speakButton.addEventListener("click", onSpeakButton);
 chatHistory.addEventListener("scroll", onChatScroll);
 scrollDownButton.addEventListener("click", scrollToBottom);
 new ResizeObserver(onChatResize).observe(chatHistory);
@@ -722,12 +807,13 @@ document.addEventListener("keydown", onKeyDown);
 onPythonEvent("assistant_message", showReply);   // Nachrichten, die das Backend von sich aus schickt
 onPythonEvent("companion_ready", syncCompanion);  // 3D-Begleiter geladen
 onPythonEvent("tool_activity", showToolActivity);  // welches Werkzeug der Assistent gerade aufruft
+onPythonEvent("speech_output", (state) => setSpeaking(state && state.speaking));   // Vorlesen läuft/endet
 document.addEventListener("appearancechange", syncCompanion);
 // Popup geht auf: der Begleiter winkt
 document.addEventListener("visibilitychange", () => { if (!document.hidden) tellCompanion("hello"); });
 start_view().then(showView);
 updateLayoutButtons();
-addMessage('Hallo! Frag mich etwas oder schreib "hilfe" für die festen Befehle.', "assistant");
+addMessage(GREETING, "assistant");
 // Erst schreiben, wenn der Assistent bereit ist; Modellliste und Sprache setzen ihn voraus.
 messageInput.disabled = true;
 LoadingScreen.begin(async () => {

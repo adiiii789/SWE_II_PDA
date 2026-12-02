@@ -87,6 +87,7 @@ mcp_servers/                  eigene MCP-Server (eigene Prozesse, nicht Teil von
 frontend/                     FRONTEND: läuft im Browser (HTML/CSS/JS)
   popup.html/.css/.js         Popup: Anzeige oben, Chat unten
   settings.js                 ⚙ Einstellungen: Formular, allein aus dem Schema von get_settings()
+  chats.js                    gespeicherte Chats: Liste, fortsetzen, neu, löschen (list_chats/open_chat …)
   avatar.js                   animierter, runder Avatar (Canvas) – zeigt Bereit/Denkt/Hört zu/Spricht
   appearance.js               Designs (Farbschemata) und Avatar-Stil, Auswahl über den Design-Knopf
   proactive_alert.js/.css     große Einblendung bei proaktiven Meldungen, je Design eigener Auftritt
@@ -109,6 +110,7 @@ backend/                      BACKEND: läuft in Python
   views.py                    Ansicht-Anfragen: TemplateView oder HtmlView
   rendering.py                macht aus einer Anfrage HTML (Jinja2 bzw. eigenes HTML)
   preferences.py              Kontextwissen, persönliche Präferenzen (JsonPreferenceStore)
+  chat_history.py             gespeicherte Chats: laufender Chat + Archiv (eine JSON-Datei je Chat)
   speech.py                   Spracheingabe (faster-whisper) und -ausgabe (Piper/Windows-Stimme)
   voice_settings.py           Einstellungen → Stimme: Piper-Stimme, Sprecher und Tempo
   assistant/                  Fachlogik: Assistent hinter dem Chat
@@ -142,6 +144,8 @@ backend/                      BACKEND: läuft in Python
     foreground.py             Fenster ohne Klick des Nutzers in den Vordergrund holen (Fokussperre)
     hotkey.py                 globales Tastenkürzel (Test-Makro für proaktive Meldungen)
     popup_window.py           Popup-Fenster + Einfahr-Animation
+    layout.py                 Fenstergröße und Zoom der Oberfläche relativ zum Bildschirm
+    screens.py                bemerkt Bildschirm-Änderungen zur Laufzeit (Beamer, Auflösung, DPI)
     web_view.py               Browser-Ansicht mit angehängter Brücke
 
 tests/                        automatische Tests (pytest), gegliedert wie backend/
@@ -278,9 +282,16 @@ erzeugen, weil die Tests schon eine eigene `QApplication` haben.
 
 - `Qt.Tool | Qt.FramelessWindowHint` zeigt ein Fenster ohne Rahmen. Beim Klick daneben blendet
   es sich aus. Der Klick auf das Symbol wird separat verarbeitet.
-- Die Größe ist ein Anteil des Bildschirms (`POPUP_SIZE_RATIO`). Die Öffnungsanimation endet
-  am Symbol, unterhalb der Menüleiste auf dem Mac und oberhalb der Taskleiste bei der
-  üblichen Windows-Anordnung.
+- Größe und Maßstab sind relativ zum Bildschirm ([layout.py](backend/desktop/layout.py)): Das Popup
+  nimmt einen Anteil der Bildschirmhöhe mit festem Seitenverhältnis ein (gleich auf 4:3, 16:10, 16:9 und
+  Ultrawide), die Seite wird passend gezoomt (`WebView.set_ui_scale`). Die px-Werte im CSS sind damit
+  Entwurfsmaße für 1080p; auf 4K wächst alles mit, auf kleinen Bildschirmen (480p) gilt ein lesbarer
+  Mindest-Zoom und eine Mindestgröße (`POPUP_MIN_CSS_SIZE`), `popup.css` stapelt dann Bedienelemente.
+- Ändern sich die Bildschirme im Betrieb (Beamer angesteckt/dupliziert, Auflösung, Skalierung),
+  meldet [screens.py](backend/desktop/screens.py) das gebündelt, und `adapt_to_screens()` rechnet
+  Zoom, Größe und Lage neu - am Symbol, das danach woanders liegen kann.
+- Die Öffnungsanimation endet am Symbol, unterhalb der Menüleiste auf dem Mac und oberhalb der
+  Taskleiste bei der üblichen Windows-Anordnung.
 - `closeEvent` versteckt das Fenster nur, statt es zu zerstören. Der Chat-Verlauf bleibt dadurch
   erhalten, wenn man das Popup wieder öffnet.
 
@@ -720,6 +731,17 @@ die aktive Auswahl und hält getrennte Verläufe für die beiden Anbieter. Beide
 `CompositeToolProvider` für MCP und Fähigkeiten. Ollama wird über die lokale API abgefragt.
 Wenn der Dienst ausfällt, bleibt das gewählte Modell aktiv und die Anfrage meldet den Fehler.
 [api.py](backend/api.py) hält den Assistenten für die ganze Laufzeit im Cache.
+
+### Gespeicherte Chats – [chat_history.py](backend/chat_history.py)
+
+`api.chat()` hängt Nachricht und Antwort an den laufenden Chat (`ChatHistory`), proaktive Meldungen
+ebenso; `ChatStore` schreibt ihn atomar nach `config.CHATS_DIR/<id>.json`, sobald der Nutzer darin
+etwas geschrieben hat. Gespeichert wird, was im Chat zu sehen war (Text, bei Antworten mit
+„Anzeigen“-Knopf auch das HTML der Ansicht), nicht die Werkzeugaufrufe. `open_chat()` gibt die
+Nachrichten fürs Popup zurück und übergibt dem Assistenten das Gespräch als reinen Text
+(`ConversationMemory.restore_conversation`, [base.py](backend/assistant/base.py)); feste Befehle wie
+`hilfe` bleiben dabei draußen. `ModelPicker` gibt es an alle Anbieter weiter. `api.py` sperrt erst
+`_assistant_lock`, dann `_history_lock` – nie umgekehrt.
 
 ### Tool-Calling und MCP
 
