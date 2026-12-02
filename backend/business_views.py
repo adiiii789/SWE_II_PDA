@@ -1,12 +1,25 @@
-"""Visuelle Ansichten für Kalender, Aufgaben und Mails im Anzeigebereich über dem Chat.
+"""Visuelle Ansichten der Werkzeug-Ergebnisse im Anzeigebereich über dem Chat.
 
-Die Werkzeuge list_calendar_events, list_tasks und list_emails (mcp_servers/pda_server.py) liefern
-neben dem Text fürs Sprachmodell dieselben Daten als structuredContent (ToolResult.data). Daraus
-entstehen hier Komponenten für frontend/templates/dashboard.html.j2:
+Die Werkzeuge des MCP-Servers (mcp_servers/pda_server.py) liefern neben dem Text fürs Sprachmodell
+dieselben Daten als structuredContent (ToolResult.data, mit "type"). Daraus entstehen hier Komponenten
+für frontend/templates/dashboard.html.j2:
 
-  Kalender  1 Tag -> Tagesansicht, 2-7 Tage -> Wochenansicht, mehr -> Monatsraster
-  Aufgaben  Liste zum Abhaken (das iframe meldet den Klick ans Popup, siehe api.complete_task_from_view)
-  Mails     Postfach; ein Klick lässt den Assistenten die Mail vorlesen
+  calendar    Kalender: 1 Tag -> Tagesansicht, 2-7 Tage -> Wochenansicht, mehr -> Monatsraster
+  tasks       Aufgaben zum Abhaken (das iframe meldet den Klick ans Popup, siehe api.complete_task_from_view)
+  mails       Postfach; ein Klick lässt den Assistenten die Mail vorlesen
+  mail        eine gelesene Mail mit Text und Anhängen (read_email)
+  document    Text eines Mail-Anhangs (read_attachment)
+  mail_out    gesendete Mail, Antwort oder Entwurf (send_email, reply_email, save_email_draft)
+  free_time   freie Zeit je Tag als Balken (find_free_time)
+  weather     Wettervorhersage mit Stundenverlauf (get_weather_forecast)
+  stocks      Schlusskurse mit Kurslinie (get_stock_quotes)
+  clock       Uhrzeit und Datum (get_current_time)
+  calculation Rechnung und Ergebnis (calculate)
+  place       gespeicherte Adresse mit Karte (Reise-Assistent, backend/assistant/skills/travel/view.py)
+  result      Text-Ergebnis eines Werkzeugs ohne eigene Daten (z. B. von einem fremden MCP-Server)
+
+Die ersten drei sind Abfragen, die die Anzeige nach Änderungen neu lädt (LIVE_TYPES,
+backend/assistant/live_view.py); die übrigen zeigen ein festes Ergebnis.
 
 Mehrere Abfragen einer Antwort ("Was steht heute an?" -> Termine + Aufgaben) erscheinen zusammen.
 Alles Rechnen (Lage der Terminblöcke, Überschneidungen, Beschriftungen) passiert hier, damit das
@@ -17,6 +30,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import math
 import re
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any
@@ -38,10 +52,18 @@ _HEX_COLOR = re.compile(r"#[0-9a-fA-F]{6}")
 
 
 # --- Einstieg ----------------------------------------------------------------------------------
+LIVE_TYPES = ("calendar", "tasks", "mails")
+
+
 def is_view_data(data: Any) -> bool:
-    """Daten, aus denen die Anzeige etwas macht (Termine, Aufgaben, Mails). Der MCP-Server schickt auch
-    bei reinen Text-Werkzeugen wie create_task structuredContent mit ({"result": "..."}) - das zählt nicht."""
+    """Daten, aus denen die Anzeige etwas macht. Der MCP-Server schickt auch bei reinen Text-Werkzeugen
+    wie create_task structuredContent mit ({"result": "..."}) - das zählt nicht."""
     return isinstance(data, Mapping) and data.get("type") in _BUILDERS
+
+
+def is_live_data(data: Any) -> bool:
+    """Daten einer Abfrage, die sich nach Änderungen neu laden lässt (Termine, Aufgaben, Mails)."""
+    return isinstance(data, Mapping) and data.get("type") in LIVE_TYPES
 
 
 def components(results: Iterable[Mapping[str, Any]], now: dt.datetime) -> list[dict[str, Any]]:
@@ -270,6 +292,205 @@ def _mail_date(sent: dt.datetime, now: dt.datetime) -> str:
     return f"{sent:%d.%m.}" if sent.year == now.year else f"{sent:%d.%m.%Y}"
 
 
+# --- Gelesene Mail, Anhang, gesendete Mail -----------------------------------------------------
+MAX_BODY_CHARS = 20000
+
+
+def mail_component(data: Mapping[str, Any], now: dt.datetime) -> dict[str, Any]:
+    sent = _naive(dt.datetime.fromisoformat(data["date"])) if data.get("date") else None
+    sender = str(data.get("sender", "")) or str(data.get("address", ""))
+    attachments = [{"name": str(item.get("name", "")), "size": str(item.get("size", ""))}
+                   for item in data.get("attachments", []) if isinstance(item, Mapping)]
+    return {"kind": "mail", "title": str(data.get("subject", "")) or "(ohne Betreff)",
+            "subtitle": _long_date(sent, now) if sent else "", "sender": sender,
+            "address": str(data.get("address", "")) if data.get("address") != sender else "",
+            "to": str(data.get("to", "")), "cc": str(data.get("cc", "")),
+            "body": _paragraphs(str(data.get("body", ""))[:MAX_BODY_CHARS]), "attachments": attachments}
+
+
+def document_component(data: Mapping[str, Any], now: dt.datetime) -> dict[str, Any]:
+    parts = max(1, int(data.get("parts", 1)))
+    subtitle = " · ".join(part for part in (
+        "Anhang", str(data.get("size", "")), f"Teil {int(data.get('part', 1))} von {parts}" if parts > 1 else "")
+        if part)
+    return {"kind": "document", "title": str(data.get("name", "")) or "Anhang", "subtitle": subtitle,
+            "body": _paragraphs(str(data.get("text", ""))[:MAX_BODY_CHARS]), "note": str(data.get("note", ""))}
+
+
+_OUTGOING = {"sent": "Mail gesendet", "reply": "Antwort gesendet", "draft": "Entwurf gespeichert"}
+
+
+def mail_out_component(data: Mapping[str, Any], now: dt.datetime) -> dict[str, Any]:
+    action = data.get("action") if data.get("action") in _OUTGOING else "sent"
+    return {"kind": "mail_out", "title": _OUTGOING[action], "subtitle": f"{now:%H:%M} Uhr", "action": action,
+            "status": str(data.get("status", "")), "to": str(data.get("to", "")),
+            "subject": str(data.get("subject", "")), "body": _paragraphs(str(data.get("body", ""))[:MAX_BODY_CHARS]),
+            "attachments": [str(name) for name in data.get("attachments", [])]}
+
+
+def _paragraphs(text: str) -> list[str]:
+    """Absätze (Leerzeilen trennen); Zeilenumbrüche darin bleiben (white-space: pre-line im CSS)."""
+    return [part.strip("\n") for part in re.split(r"\n\s*\n", text.replace("\r\n", "\n")) if part.strip()]
+
+
+def _long_date(moment: dt.datetime, now: dt.datetime) -> str:
+    return f"{_day_title(moment.date(), now.date())}, {moment:%H:%M}"
+
+
+# --- Freie Zeit --------------------------------------------------------------------------------
+def free_time_component(data: Mapping[str, Any], now: dt.datetime) -> dict[str, Any]:
+    opening, closing = dt.time.fromisoformat(data["day_start"]), dt.time.fromisoformat(data["day_end"])
+    span = _minutes(dt.datetime.combine(now.date(), closing) - dt.datetime.combine(now.date(), opening))
+    if span <= 0:
+        raise ValueError("Tagesende vor Tagesbeginn")
+    days, total = [], 0
+    for raw in data.get("days", []):
+        day = dt.date.fromisoformat(raw["date"])
+        begin_of_day = dt.datetime.combine(day, opening)
+        slots = []
+        for slot in raw.get("slots", []):
+            start, end = (_naive(dt.datetime.fromisoformat(slot[key])) for key in ("start", "end"))
+            left = max(0.0, min(100.0, _minutes(start - begin_of_day) / span * 100))
+            right = max(left, min(100.0, _minutes(end - begin_of_day) / span * 100))
+            slots.append({"time": f"{start:%H:%M}–{end:%H:%M}", "duration": _duration(end - start),
+                          "left": round(left, 2), "width": round(right - left, 2)})
+        total += len(slots)
+        past = None
+        if day == now.date():   # schon vorbei: grau hinterlegt
+            past = round(max(0.0, min(100.0, _minutes(now - begin_of_day) / span * 100)), 2)
+        days.append({"label": _day_title(day, now.date()), "slots": slots, "past": past})
+    subtitle = f"mindestens {_duration(dt.timedelta(minutes=int(data.get('minutes', 60))))} · " \
+               f"{opening:%H:%M}–{closing:%H:%M} Uhr"
+    if data.get("more"):
+        subtitle += " · weitere Lücken nicht gezeigt"
+    hours = [{"label": f"{hour:02d}", "left": round((hour * 60 - opening.hour * 60 - opening.minute) / span * 100, 2)}
+             for hour in range(opening.hour + (1 if opening.minute else 0), closing.hour + 1)
+             if (hour - opening.hour) % max(1, round(span / 60 / 6)) == 0]
+    return {"kind": "free_time", "title": "Freie Zeit", "subtitle": subtitle, "days": days, "hours": hours,
+            "empty": total == 0}
+
+
+def _duration(delta: dt.timedelta) -> str:
+    minutes = int(delta.total_seconds() // 60)
+    hours, rest = divmod(minutes, 60)
+    if not hours:
+        return f"{rest} Min."
+    return f"{hours} Std." if not rest else f"{hours} Std. {rest} Min."
+
+
+# --- Wetter und Börse --------------------------------------------------------------------------
+def weather_component(data: Mapping[str, Any], now: dt.datetime) -> dict[str, Any]:
+    days = []
+    for raw in data["days"]:
+        day = dt.date.fromisoformat(raw["date"])
+        days.append({"label": {0: "Heute", 1: "Morgen"}.get((day - now.date()).days, WEEKDAYS_SHORT[day.weekday()]),
+                     "date": f"{day:%d.%m.}", "low": _degrees(raw["low"]), "high": _degrees(raw["high"]),
+                     "condition": str(raw.get("condition", "")), "icon": str(raw.get("icon", ""))})
+    first = data["days"][0]
+    hours = [{"time": str(hour["time"]), "icon": str(hour.get("icon", "")), "condition": str(hour.get("condition", "")),
+              "temp": _degrees(hour["temp"]) if hour.get("temp") is not None else None}
+             for hour in first.get("hours", [])]
+    if dt.date.fromisoformat(first["date"]) == now.date():   # heute: ab der aktuellen Stunde
+        later = [hour for hour in hours if hour["time"] >= f"{now:%H}:00"]
+        hours = later or hours
+    return {"kind": "weather", "title": "Wetter", "subtitle": str(data.get("location", "")), "today": days[0],
+            "days": days[1:], "hours": hours[:24], "hours_label": days[0]["label"]}
+
+
+def stocks_component(data: Mapping[str, Any], now: dt.datetime) -> dict[str, Any]:
+    quotes = [stock_row(quote) for quote in data["quotes"]]
+    sessions = max((quote["trend"]["sessions"] for quote in quotes if "trend" in quote), default=0)
+    subtitle = "Schlusskurse · Alpha Vantage"
+    if sessions:
+        subtitle += f" · Verlauf {sessions} Handelstage"
+    return {"kind": "stocks", "title": "Börse", "subtitle": subtitle, "quotes": quotes}
+
+
+def stock_row(quote: Mapping[str, Any]) -> dict[str, Any]:
+    """Eine Zeile der Kurstabelle (auch fürs Morning-Briefing): Kurs und Änderung im deutschen Format,
+    Richtung und Kurslinie. Ohne gültige Kurse nur das Kürzel."""
+    label = " ".join(str(quote.get("symbol") or "").split())[:20]
+    try:
+        close, previous_close = float(quote["close"]), float(quote["previous_close"])
+        if not (math.isfinite(close) and math.isfinite(previous_close)) or close <= 0 or previous_close <= 0:
+            raise ValueError("Ungültiger Schlusskurs")
+        percent = round((close / previous_close - 1) * 100, 2)
+        return {"symbol": label, "close": f"{close:.2f}".replace(".", ","),
+                "change": f"{percent:+.2f}".replace(".", ",") if percent else "0,00",
+                "direction": "up" if percent > 0 else "down" if percent < 0 else "flat",
+                "day": f"{dt.date.fromisoformat(quote['day']):%d.%m.}",
+                "trend": stock_trend([float(value) for value in quote["closes"]] or [previous_close, close])}
+    except (KeyError, TypeError, ValueError, OverflowError, AttributeError):
+        return {"symbol": label, "error": str(quote.get("error", "")) if isinstance(quote, Mapping) else ""}
+
+
+def stock_trend(closes: list[float]) -> dict[str, Any]:
+    """Kurslinie aus den Schlusskursen (älteste zuerst); die Endpunkte liegen bei x=2 und x=62."""
+    closes = [close for close in closes if math.isfinite(close) and close > 0]
+    if len(closes) < 2:
+        raise ValueError("Zu wenige Kurse für eine Linie")
+    low, high = min(closes), max(closes)
+    ys = [2 + 20 * ((high - close) / (high - low)) if high > low else 12 for close in closes]
+    points = " ".join(f"{2 + 60 * index / (len(ys) - 1):.1f},{y:.1f}" for index, y in enumerate(ys))
+    return {"points": points, "last_y": f"{ys[-1]:.1f}", "sessions": len(ys)}
+
+
+def _degrees(value: Any) -> str:
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("Keine endliche Zahl")
+    return f"{number:.0f}"
+
+
+# --- Uhrzeit, Rechnung, Ort, Text-Ergebnis -----------------------------------------------------
+def clock_component(data: Mapping[str, Any], now: dt.datetime) -> dict[str, Any]:
+    moment = dt.datetime.fromisoformat(data["time"])
+    local = _naive(moment)
+    week = local.isocalendar()[1]
+    return {"kind": "clock", "title": "Uhrzeit", "subtitle": f"Kalenderwoche {week}",
+            "time": f"{local:%H:%M}", "date": f"{WEEKDAYS[local.weekday()]}, {local.day}. {MONTHS[local.month - 1]} "
+                                              f"{local.year}"}
+
+
+def calculation_component(data: Mapping[str, Any], now: dt.datetime) -> dict[str, Any]:
+    result = data["result"]
+    if isinstance(result, bool) or not isinstance(result, (int, float)):
+        raise TypeError("Ergebnis ist keine Zahl")
+    return {"kind": "calculation", "title": "Rechnung", "subtitle": "",
+            "expression": _expression(str(data.get("expression", ""))), "result": _german_number(result)}
+
+
+def _expression(text: str) -> str:
+    """Rechenzeichen wie auf Papier: * -> ·, / -> :, ** -> ^, Punkt -> Komma."""
+    text = re.sub(r"\s+", " ", text.strip())[:200]
+    text = text.replace("**", "^").replace("*", "·").replace("/", ":")
+    return re.sub(r"(\d)\.(\d)", r"\1,\2", text)
+
+
+def _german_number(value: float) -> str:
+    if isinstance(value, float) and not math.isfinite(value):
+        return "∞" if value > 0 else "-∞" if value < 0 else "keine Zahl"
+    if isinstance(value, float) and value.is_integer() and abs(value) < 1e15:
+        value = int(value)
+    if isinstance(value, int):
+        return f"{value:,}".replace(",", ".") if abs(value) < 10 ** 30 else f"{value:.6e}".replace(".", ",")
+    if abs(value) >= 1e15 or (value and abs(value) < 1e-6):
+        return f"{value:.6e}".replace(".", ",")
+    text = f"{value:,.10f}".rstrip("0").rstrip(".")
+    return text.replace(",", " ").replace(".", ",").replace(" ", ".")
+
+
+def place_component(data: Mapping[str, Any], now: dt.datetime) -> dict[str, Any]:
+    return {"kind": "place", "title": str(data.get("title", "")) or "Ort gespeichert",
+            "subtitle": str(data.get("key", "")), "label": str(data.get("label", "")),
+            "map": data.get("map") if isinstance(data.get("map"), Mapping) else None}
+
+
+def result_component(data: Mapping[str, Any], now: dt.datetime) -> dict[str, Any]:
+    return {"kind": "result", "title": str(data.get("title", "")) or "Ergebnis", "subtitle": "",
+            "body": _paragraphs(str(data.get("text", ""))[:MAX_BODY_CHARS])}
+
+
 # --- Hilfen ------------------------------------------------------------------------------------
 def _naive(moment: dt.datetime) -> dt.datetime:
     """Ortszeit ohne Zeitzone - die Daten kommen schon in Ortszeit, gerechnet wird lokal."""
@@ -316,4 +537,14 @@ _BUILDERS: dict[str, Callable[[Mapping[str, Any], dt.datetime], dict[str, Any]]]
     "calendar": calendar_component,
     "tasks": tasks_component,
     "mails": mails_component,
+    "mail": mail_component,
+    "document": document_component,
+    "mail_out": mail_out_component,
+    "free_time": free_time_component,
+    "weather": weather_component,
+    "stocks": stocks_component,
+    "clock": clock_component,
+    "calculation": calculation_component,
+    "place": place_component,
+    "result": result_component,
 }

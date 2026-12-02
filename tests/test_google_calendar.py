@@ -344,6 +344,15 @@ class FreeTimeTest(unittest.TestCase):
         self.assertEqual(text.splitlines()[1:][0].split()[-1], "12:00-13:00")
         self.assertEqual(len(text.splitlines()), 2)
 
+    def test_free_time_as_data_for_the_view(self):
+        text, data = gc.free_time_overview(FakeService(events={"ich@example.com": [self.busy("10:00", "11:00")]}),
+                                           self.DAY)
+        self.assertEqual(text, self.free(self.busy("10:00", "11:00")))
+        self.assertEqual((data["type"], data["day_start"], data["day_end"], data["minutes"]),
+                         ("free_time", "08:00", "20:00", 60))
+        self.assertEqual([(slot["start"][11:16], slot["end"][11:16]) for slot in data["days"][0]["slots"]],
+                         [("08:00", "10:00"), ("11:00", "20:00")])
+
     def test_several_days_and_limit(self):
         text = gc.find_free_time(FakeService(), self.DAY, days=3, limit=2)
         self.assertEqual(len(text.splitlines()), 4)

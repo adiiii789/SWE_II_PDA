@@ -5,11 +5,15 @@
       month       Monatsraster: weekdays, weeks (Zellen mit events und more)
       tasks       Aufgaben zum Abhaken: tasks, completed
       mails       Postfach: mails
+      mail, document, mail_out, free_time, weather, stocks, clock, calculation, place, result
+                  feste Ergebnisse einzelner Werkzeuge (Felder siehe business_views.py)
     Kalender stehen im Hauptbereich (.pane-main), Listen daneben bzw. darunter (.pane-side).
     Das Skript unten passt alles in die Höhe des iframes ein (Layout je nach Größe: nebeneinander,
     untereinander oder Reiter) und staucht die Zeitleiste, damit der Tag ohne Scrollen sichtbar ist.
     Abhaken und Mail öffnen meldet das iframe per postMessage ans Popup (frontend/popup.js),
     ebenso die passende Höhe der Ansicht (view_size.js). -#}
+{%- from "weather_icon.html.j2" import weather_icon -%}
+{%- macro paragraphs(items, empty="") %}{% for text in items %}<p class="text">{{ text }}</p>{% else %}{% if empty %}<p class="empty">{{ empty }}</p>{% endif %}{% endfor %}{% endmacro %}
 {%- macro card(c) %}
   <section class="card card-{{ c.kind }}" data-title="{{ c.title }}">
     <header class="card-head">
@@ -121,6 +125,138 @@
     {% else %}
     <p class="empty">Keine Mails.</p>
     {% endif %}
+    </div>
+
+    {% elif c.kind == 'mail' %}
+    <div class="card-body">
+      <dl class="fields">
+        <dt>Von</dt><dd><b>{{ c.sender }}</b>{% if c.address %} <span class="muted">&lt;{{ c.address }}&gt;</span>{% endif %}</dd>
+        {% if c.to %}<dt>An</dt><dd>{{ c.to }}</dd>{% endif %}
+        {% if c.cc %}<dt>Cc</dt><dd>{{ c.cc }}</dd>{% endif %}
+      </dl>
+      {% if c.attachments %}
+      <ul class="files">{% for f in c.attachments %}<li title="{{ f.name }}"><span class="file-name">{{ f.name }}</span><span class="muted">{{ f.size }}</span></li>{% endfor %}</ul>
+      {% endif %}
+      <div class="prose">{{ paragraphs(c.body, "(kein Text)") }}</div>
+    </div>
+
+    {% elif c.kind == 'document' %}
+    <div class="card-body">
+      {% if c.note %}<p class="empty">{{ c.note }}</p>{% endif %}
+      <div class="prose">{{ paragraphs(c.body) }}</div>
+    </div>
+
+    {% elif c.kind == 'mail_out' %}
+    <div class="card-body">
+      <p class="status status-{{ c.action }}"><span class="status-mark" aria-hidden="true">{% if c.action == 'draft' %}✎{% else %}✓{% endif %}</span>{{ c.status }}</p>
+      {% if c.to or c.subject %}
+      <dl class="fields">
+        {% if c.to %}<dt>An</dt><dd>{{ c.to }}</dd>{% endif %}
+        {% if c.subject %}<dt>Betreff</dt><dd><b>{{ c.subject }}</b></dd>{% endif %}
+      </dl>
+      {% endif %}
+      {% if c.attachments %}
+      <ul class="files">{% for name in c.attachments %}<li title="{{ name }}"><span class="file-name">{{ name }}</span></li>{% endfor %}</ul>
+      {% endif %}
+      <div class="prose quoted">{{ paragraphs(c.body) }}</div>
+    </div>
+
+    {% elif c.kind == 'free_time' %}
+    <div class="card-body">
+      {% if c.empty %}<p class="empty">Keine freie Zeit in diesem Zeitraum.</p>{% endif %}
+      <div class="free-scale" aria-hidden="true">{% for h in c.hours %}<span style="left: {{ h.left }}%;">{{ h.label }}</span>{% endfor %}</div>
+      <ul class="free-days">
+        {% for d in c.days %}
+        <li>
+          <div class="free-label">{{ d.label }}</div>
+          <div class="free-bar">
+            {% if d.past %}<div class="free-past" style="width: {{ d.past }}%;"></div>{% endif %}
+            {% for slot in d.slots %}<div class="free-slot" style="left: {{ slot.left }}%; width: {{ slot.width }}%;" title="frei {{ slot.time }} ({{ slot.duration }})"></div>{% endfor %}
+          </div>
+          {% if d.slots %}
+          <div class="free-times">{% for slot in d.slots %}<span class="tag">{{ slot.time }} · {{ slot.duration }}</span>{% endfor %}</div>
+          {% else %}
+          <div class="free-times muted">nichts frei</div>
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
+
+    {% elif c.kind == 'weather' %}
+    <div class="card-body">
+      <div class="wx-now">
+        {% if c.today.icon %}{{ weather_icon(c.today.icon) }}{% endif %}
+        <div>
+          <div class="wx-temp">{{ c.today.low }}° <span class="muted">/</span> {{ c.today.high }}°</div>
+          <div class="muted">{{ c.today.label }} · {{ c.today.condition }}</div>
+        </div>
+      </div>
+      {% if c.hours %}
+      <ul class="wx-hours" aria-label="Stundenverlauf {{ c.hours_label }}">
+        {% for h in c.hours %}
+        <li title="{{ h.condition }}"><span class="muted">{{ h.time }}</span>{% if h.icon %}{{ weather_icon(h.icon) }}{% else %}<span class="wx-none">–</span>{% endif %}<b>{% if h.temp is not none %}{{ h.temp }}°{% else %}–{% endif %}</b></li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+      {% if c.days %}
+      <ul class="wx-days">
+        {% for d in c.days %}
+        <li><span class="wx-day">{{ d.label }} <span class="muted">{{ d.date }}</span></span>{% if d.icon %}{{ weather_icon(d.icon) }}{% endif %}<span class="wx-cond muted">{{ d.condition }}</span><span class="wx-range">{{ d.low }}° / <b>{{ d.high }}°</b></span></li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+      <p class="source">Daten von Open-Meteo</p>
+    </div>
+
+    {% elif c.kind == 'stocks' %}
+    <div class="card-body">
+      <ul class="quotes">
+        {% for q in c.quotes %}
+        <li>
+          <span class="q-symbol"><b>{{ q.symbol }}</b>{% if q.day is defined %} <span class="muted">{{ q.day }}</span>{% endif %}</span>
+          {% if q.close is defined %}
+          <svg class="q-trend {{ q.direction }}" viewBox="0 0 64 24" fill="none" role="img" aria-label="Kursverlauf über {{ q.trend.sessions }} Handelstage">
+            <polyline points="{{ q.trend.points }}" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="62" cy="{{ q.trend.last_y }}" r="2" fill="currentColor"/>
+          </svg>
+          <span class="q-close">{{ q.close }}</span>
+          <span class="q-change {{ q.direction }}">{{ q.change }} %</span>
+          {% else %}
+          <span class="q-error muted">{{ q.error or "keine Kursdaten" }}</span>
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
+
+    {% elif c.kind == 'clock' %}
+    <div class="card-body">
+      <div class="big-value" data-live-clock>{{ c.time }}</div>
+      <div class="muted" data-live-date>{{ c.date }}</div>
+    </div>
+
+    {% elif c.kind == 'calculation' %}
+    <div class="card-body">
+      <div class="calc-expr muted">{{ c.expression }} =</div>
+      <div class="big-value">{{ c.result }}</div>
+    </div>
+
+    {% elif c.kind == 'place' %}
+    <div class="card-body">
+      <p class="place-label">{{ c.label }}</p>
+      {% if c.map %}
+      <div class="place-map">
+        {% for t in c.map.tiles %}<img src="{{ t.href }}" alt="" style="left: calc(50% + {{ t.x / 2 }}px); top: calc(50% + {{ t.y / 2 }}px); width: {{ t.size / 2 }}px; height: {{ t.size / 2 }}px;">{% endfor %}
+        <span class="place-pin" aria-hidden="true"></span>
+        <span class="place-credit">{{ c.map.attribution }}</span>
+      </div>
+      {% endif %}
+    </div>
+
+    {% elif c.kind == 'result' %}
+    <div class="card-body">
+      <div class="prose">{{ paragraphs(c.body, "Erledigt.") }}</div>
     </div>
 
     {% endif %}
@@ -356,7 +492,8 @@
       return card.offsetHeight - used + rows.length * 72;
     }
     if (list) {   // Inhalt messen, nicht die Karte: die kann gerade gestreckt sein
-      var content = list.firstElementChild ? list.firstElementChild.offsetHeight + 6 : 0;
+      var first = list.firstElementChild, last = list.lastElementChild;   // Ergebnis-Karten haben mehrere Teile
+      var content = first ? last.offsetTop + last.offsetHeight - first.offsetTop + 6 : 0;
       return Math.min(420, card.offsetHeight - list.clientHeight + content);
     }
     return card.offsetHeight;
@@ -386,6 +523,20 @@
     if (window.ResizeObserver) new ResizeObserver(function () { layout(); }).observe(document.documentElement);
     else window.addEventListener("resize", layout);
   }
+
+  // ---- Uhr läuft weiter (Uhrzeit des PCs, wie get_current_time) ----------------------------------
+  var WEEKDAYS = ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"];
+  var MONTHS = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober",
+                "November", "Dezember"];
+  function tick() {
+    var now = new Date();
+    function pad(n) { return (n < 10 ? "0" : "") + n; }
+    each("[data-live-clock]", null, function (el) { el.textContent = pad(now.getHours()) + ":" + pad(now.getMinutes()); });
+    each("[data-live-date]", null, function (el) {
+      el.textContent = WEEKDAYS[now.getDay()] + ", " + now.getDate() + ". " + MONTHS[now.getMonth()] + " " + now.getFullYear();
+    });
+  }
+  if (document.querySelector("[data-live-clock]")) { tick(); setInterval(tick, 5000); }
 
   // ---- Aufgaben und Mails ------------------------------------------------------------------
   // Seit dem Laden abgehakt (z. B. vor einem Design-Wechsel) - setzt popup.js

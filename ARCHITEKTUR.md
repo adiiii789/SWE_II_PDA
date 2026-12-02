@@ -650,9 +650,15 @@ reply(message):
     trotzdem auf, kommt ein Fehler zurück.
   - „Ergebnis im Chat“, „Darstellung“ und die Mail-Felder → Sätze in der Systemanweisung, nur für
     Werkzeuge, die gerade angeboten werden.
-  - „Anzeige oben“ (Mail, Kalender, Aufgaben) → `_tool_view`: Ergebnisse grafisch über
-    `live_view.py`; nach Änderungen laden die gemerkten Abfragen neu. Liefert ein Werkzeug eine eigene
-    Ansicht (`ToolResult.view`, z. B. der Reiseplan), hat die letzte davon Vorrang.
+  - „Anzeige oben“ (jede Gruppe) → `_tool_view`: Jedes Werkzeug zeigt sein Ergebnis grafisch über
+    `live_view.py` und `business_views.py`. Listen (Kalender, Aufgaben, Postfach) laden nach Änderungen
+    neu; eine Änderung ohne passende Liste blendet die Liste ihres Bereichs ein (neuer Termin → Kalender
+    des Tages). Alles andere wird eine feste Karte aus den Daten des Werkzeugs (`structuredContent` mit
+    `type`): gelesene Mail, Anhang, gesendete Mail/Entwurf, freie Zeit, Wetter, Börse, Uhrzeit,
+    Rechnung; Werkzeuge ohne Daten (fremde MCP-Server) zeigen ihren Text als Karte. Feste Karten
+    werden nie erneut abgefragt (Börsen-Tageslimit, Mails nie doppelt senden). Liefert ein Werkzeug
+    eine eigene Ansicht (`ToolResult.view`, z. B. Reiseplan oder gespeicherte Adresse mit Karte), hat
+    die letzte davon Vorrang.
   - Bekannte Gruppen in `TOOL_GROUPS` (E-Mail, Kalender, Aufgaben, Uhrzeit/Rechnen, Reise-Assistent,
     Wetter und Börse); jedes andere Werkzeug bildet automatisch eine Gruppe `tool:<name>` mit den
     Grundeinstellungen.

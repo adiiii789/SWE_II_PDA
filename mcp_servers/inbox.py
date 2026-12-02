@@ -120,6 +120,7 @@ class SavedFile:
 class MailResult:
     text: str                           # für das Sprachmodell
     files: tuple[SavedFile, ...] = ()   # für den Chat
+    data: dict | None = None            # für die Anzeige der App (backend/business_views.py)
 
 
 def list_emails(settings: ImapSettings, limit: int = 10, unread_only: bool = False,
@@ -183,13 +184,14 @@ def read_email(settings: ImapSettings, uid: str, folder: str = "INBOX") -> MailR
     if message["Cc"]:
         lines.append(f"Cc: {_clean(message['Cc'])}")
     lines += [f"Datum: {_format_date(message['Date'])}", f"Betreff: {_subject(message)}"]
-    files = []
+    files, listed = [], []
     attachments = list(message.iter_attachments())
     if attachments:
         lines.append(f"Anhänge (im Chat angehängt, dort kann der Nutzer sie öffnen oder speichern; "
                      f"Text lesen mit read_attachment(uid=\"{uid}\", index=N)):")
     for index, part in enumerate(attachments, start=1):
         name, data, mime_type = _attachment(part, index)
+        listed.append({"index": index, "name": name, "size": _size(len(data))})
         if len(data) > MAX_ATTACHMENT_BYTES:
             lines.append(f"  {index}. {name} ({_size(len(data))}) - zu groß, nicht übernommen")
             continue
@@ -197,7 +199,12 @@ def read_email(settings: ImapSettings, uid: str, folder: str = "INBOX") -> MailR
         readable = "Text auslesbar" if file_text.can_extract(name, mime_type) else "kein Text auslesbar"
         lines.append(f"  {index}. {name} ({_size(len(data))}, {mime_type}, {readable})")
     lines += ["", body or "(kein Text)"]
-    return MailResult("\n".join([MAIL_START, _without_markers("\n".join(lines)), MAIL_END]), tuple(files))
+    name, address = parseaddr(_clean(message["From"]))
+    sent = _local_date(message["Date"])
+    view = {"type": "mail", "uid": uid, "sender": name or address, "address": address, "to": _clean(message["To"]),
+            "cc": _clean(message["Cc"]) if message["Cc"] else "", "subject": _subject(message),
+            "date": sent.isoformat(timespec="minutes") if sent else "", "body": body, "attachments": listed}
+    return MailResult("\n".join([MAIL_START, _without_markers("\n".join(lines)), MAIL_END]), tuple(files), view)
 
 
 def read_attachment(settings: ImapSettings, uid: str, index: int, part: int = 1,
@@ -220,10 +227,13 @@ def read_attachment(settings: ImapSettings, uid: str, index: int, part: int = 1,
         text = file_text.extract_text(data, name, mime_type)
     except file_text.FileTextError as error:
         return MailResult(f"{error}. Die Datei {name} ist im Chat angehängt; "
-                          "der Nutzer kann sie dort öffnen.", (saved,))
+                          "der Nutzer kann sie dort öffnen.", (saved,),
+                          _document(uid, name, mime_type, data, note=f"{error}. Die Datei ist im Chat angehängt."))
     if text is None:
         return MailResult(f"Aus {name} ({mime_type}) lässt sich kein Text lesen. Die Datei ist im Chat "
-                          "angehängt; der Nutzer kann sie dort öffnen oder speichern.", (saved,))
+                          "angehängt; der Nutzer kann sie dort öffnen oder speichern.", (saved,),
+                          _document(uid, name, mime_type, data,
+                                    note="Kein Text auslesbar. Die Datei ist im Chat angehängt."))
 
     parts = _split(text) or ["(leer)"]
     part = int(part)
@@ -234,7 +244,15 @@ def read_attachment(settings: ImapSettings, uid: str, index: int, part: int = 1,
              _without_markers(parts[part - 1]), ATTACHMENT_END]
     if part < len(parts):
         lines.append(f"[Weiter mit read_attachment(uid=\"{uid}\", index={index}, part={part + 1})]")
-    return MailResult("\n".join(lines), (saved,))
+    return MailResult("\n".join(lines), (saved,),
+                      _document(uid, name, mime_type, data, text=parts[part - 1], part=part, parts=len(parts)))
+
+
+def _document(uid: str, name: str, mime_type: str, data: bytes, text: str = "", part: int = 1, parts: int = 1,
+              note: str = "") -> dict:
+    """Anhang als Daten für die Anzeige der App: Name, Größe und der gelesene Teil des Texts."""
+    return {"type": "document", "uid": uid, "name": name, "mime_type": mime_type, "size": _size(len(data)),
+            "text": text, "part": part, "parts": parts, "note": note}
 
 
 # --- Für den Wächter (backend/watcher.py) ----------------------------------------------

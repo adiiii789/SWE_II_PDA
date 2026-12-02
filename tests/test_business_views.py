@@ -202,5 +202,95 @@ class CompleteTaskFromViewTest(unittest.TestCase):
             api.complete_task_from_view("l1::t1")
 
 
+WEATHER = {"type": "weather", "location": "Stuttgart", "days": [
+    {"date": "2026-11-10", "low": 2.6, "high": 9.4, "condition": "Sonnig", "icon": "sun",
+     "hours": [{"time": f"{hour:02d}:00", "temp": hour / 2, "condition": "Klar", "icon": "moon"} for hour in range(24)]},
+    {"date": "2026-11-11", "low": 4, "high": 7, "condition": "Regen", "icon": "rain", "hours": []},
+    {"date": "2026-11-13", "low": 1, "high": 5, "condition": "Bewölkt", "icon": "cloud", "hours": []}]}
+STOCKS = {"type": "stocks", "quotes": [
+    {"symbol": "SAP", "day": "2026-11-09", "close": 231.4, "previous_close": 228.6, "closes": [225, 228.6, 231.4]},
+    {"symbol": "XYZ", "error": "keine Kursdaten (Kürzel unbekannt oder Tageslimit erreicht)"}]}
+FREE = {"type": "free_time", "minutes": 90, "day_start": "08:00", "day_end": "20:00", "more": True, "days": [
+    {"date": "2026-11-10", "slots": [{"start": "2026-11-10T09:30", "end": "2026-11-10T14:00"}]},
+    {"date": "2026-11-11", "slots": []}]}
+RESULTS = (
+    WEATHER, STOCKS, FREE,
+    {"type": "mail", "uid": "7", "sender": "Anna", "address": "anna@example.org", "to": "ich@example.org", "cc": "",
+     "subject": "Treffen", "date": "2026-11-10T08:15", "body": "Hallo,\n\nwie wäre Freitag?\nGruß",
+     "attachments": [{"index": 1, "name": "plan.pdf", "size": "12 KB"}]},
+    {"type": "document", "uid": "7", "name": "plan.pdf", "mime_type": "application/pdf", "size": "12 KB",
+     "text": "Seite 1", "part": 2, "parts": 3, "note": ""},
+    {"type": "mail_out", "action": "draft", "status": "Entwurf gespeichert", "to": "Bob", "subject": "Re: Treffen",
+     "body": "Passt!", "attachments": ["plan.pdf"]},
+    {"type": "clock", "time": "2026-11-10T09:30:00+01:00"},
+    {"type": "calculation", "expression": "(3.5 + 4) * 2 / 7 ** 2", "result": 0.30612244897959184},
+    {"type": "place", "title": "Heimatadresse gespeichert", "key": "", "label": "Hauptstraße 1, Stuttgart",
+     "map": {"tiles": [{"x": -100.0, "y": -50.0, "size": 256, "href": "data:image/png;base64,AAAA"}],
+             "attribution": "Karte © OpenStreetMap-Mitwirkende"}},
+    {"type": "result", "tool": "foo", "title": "Foo", "text": "Erledigt <b>fett</b>"},
+)
+
+
+class ResultCardsTest(unittest.TestCase):
+    def kinds(self, *data):
+        return [part["kind"] for part in bv.components(data, NOW)]
+
+    def test_every_result_type_has_a_card_and_only_lists_are_live(self):
+        self.assertEqual(self.kinds(*RESULTS), ["weather", "stocks", "free_time", "mail", "document", "mail_out",
+                                                "clock", "calculation", "place", "result"])
+        self.assertTrue(all(bv.is_view_data(data) for data in RESULTS))
+        self.assertFalse(any(bv.is_live_data(data) for data in RESULTS))
+        self.assertTrue(bv.is_live_data(tasks()) and bv.is_live_data(calendar()))
+        self.assertFalse(bv.is_view_data({"result": "Aufgabe angelegt"}))
+
+    def test_weather_from_now_on_and_following_days(self):
+        card = bv.components([WEATHER], NOW)[0]
+        self.assertEqual((card["subtitle"], card["today"]["low"], card["today"]["high"]), ("Stuttgart", "3", "9"))
+        self.assertEqual(card["hours"][0]["time"], "09:00")            # heute: ab der aktuellen Stunde
+        self.assertEqual([day["label"] for day in card["days"]], ["Morgen", "Fr"])
+
+    def test_stocks_in_german_format_with_trend_and_errors(self):
+        sap, unknown = bv.components([STOCKS], NOW)[0]["quotes"]
+        self.assertEqual((sap["close"], sap["change"], sap["direction"], sap["day"]), ("231,40", "+1,22", "up", "09.11."))
+        self.assertEqual(sap["trend"]["sessions"], 3)
+        self.assertIn("Tageslimit", unknown["error"])
+
+    def test_free_time_bars(self):
+        card = bv.components([FREE], NOW)[0]
+        today, tomorrow = card["days"]
+        self.assertEqual(today["slots"], [{"time": "09:30–14:00", "duration": "4 Std. 30 Min.",
+                                           "left": 12.5, "width": 37.5}])
+        self.assertEqual(today["past"], 12.5)                          # bis jetzt (9:30) grau
+        self.assertEqual((tomorrow["slots"], tomorrow["past"]), ([], None))
+        self.assertIn("mindestens 1 Std. 30 Min.", card["subtitle"])
+        self.assertIn("weitere Lücken", card["subtitle"])
+
+    def test_calculation_and_clock(self):
+        calc, clock = bv.components([RESULTS[7], RESULTS[6]], NOW)
+        self.assertEqual((calc["expression"], calc["result"]), ("(3,5 + 4) · 2 : 7 ^ 2", "0,306122449"))
+        self.assertEqual(bv._german_number(1234567.0), "1.234.567")
+        self.assertEqual(bv._german_number(2.5e-9), "2,500000e-09")
+        self.assertEqual((clock["time"], clock["date"], clock["subtitle"]),
+                         ("09:30", "Dienstag, 10. November 2026", "Kalenderwoche 46"))
+        self.assertEqual(bv.components([{"type": "calculation", "expression": "x", "result": "nein"}], NOW), [])
+
+    def test_mail_and_outgoing_mail(self):
+        mail, document, outgoing = bv.components(RESULTS[3:6], NOW)
+        self.assertEqual((mail["title"], mail["sender"], mail["address"]), ("Treffen", "Anna", "anna@example.org"))
+        self.assertEqual(mail["body"], ["Hallo,", "wie wäre Freitag?\nGruß"])
+        self.assertEqual(mail["subtitle"], "Heute · Dienstag, 10. November, 08:15")
+        self.assertEqual(document["subtitle"], "Anhang · 12 KB · Teil 2 von 3")
+        self.assertEqual((outgoing["title"], outgoing["attachments"]), ("Entwurf gespeichert", ["plan.pdf"]))
+
+    def test_result_cards_render_escaped(self):
+        html = ViewRenderer(config.TEMPLATE_DIR, config.FRONTEND_DIR).render(
+            TemplateView("dashboard", {"components": bv.components(RESULTS, NOW)}))
+        for text in ("Stundenverlauf", "231,40", "free-slot", "plan.pdf", "Entwurf gespeichert", "data-live-clock",
+                     "0,306122449", "place-pin", "OpenStreetMap"):
+            self.assertIn(text, html)
+        self.assertIn("Erledigt &lt;b&gt;fett&lt;/b&gt;", html)
+        self.assertNotIn('class="mail ', html)   # gelesene Mail ist kein Eintrag im Postfach (Klick = vorlesen)
+
+
 if __name__ == "__main__":
     unittest.main()

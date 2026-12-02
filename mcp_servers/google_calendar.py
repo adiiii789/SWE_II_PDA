@@ -310,6 +310,15 @@ def watched_events(service: Any, days: int = 14) -> list[dict]:
 def find_free_time(service: Any, start_date: str = "", days: int = 1, minutes: int = 60, day_start: str = "08:00",
                    day_end: str = "20:00", limit: int = DEFAULT_LIMIT) -> str:
     """Lücken von mindestens minutes Minuten zwischen day_start und day_end. Ganztägiges zählt nicht als belegt."""
+    return free_time_overview(service, start_date, days, minutes, day_start, day_end, limit)[0]
+
+
+def free_time_overview(service: Any, start_date: str = "", days: int = 1, minutes: int = 60,
+                       day_start: str = "08:00", day_end: str = "20:00",
+                       limit: int = DEFAULT_LIMIT) -> tuple[str, dict]:
+    """Wie find_free_time, dazu die Lücken je Tag als Daten für die Anzeige der App (backend/business_views.py):
+    {"type": "free_time", "minutes", "day_start", "day_end", "days": [{"date", "slots": [{"start", "end"}]}],
+    "more"}."""
     days = max(1, min(int(days), MAX_DAYS))
     minutes = max(MIN_FREE_MINUTES, min(int(minutes), MAX_FREE_MINUTES))
     limit = max(1, min(int(limit), MAX_LIMIT))
@@ -335,11 +344,19 @@ def find_free_time(service: Any, start_date: str = "", days: int = 1, minutes: i
         if last - cursor >= needed:
             free.append((cursor, last))
 
+    overview = {"type": "free_time", "minutes": minutes, "day_start": f"{opening:%H:%M}",
+                "day_end": f"{closing:%H:%M}", "more": len(free) > limit,
+                "days": [{"date": (first + dt.timedelta(days=offset)).isoformat(), "slots": []}
+                         for offset in range(days)]}
+    by_day = {day["date"]: day["slots"] for day in overview["days"]}
+    for begin, end in free[:limit]:
+        by_day.setdefault(begin.date().isoformat(), []).append(
+            {"start": begin.isoformat(timespec="minutes"), "end": end.isoformat(timespec="minutes")})
     if not free:
-        return f"Keine freie Zeit von mindestens {minutes} Minuten gefunden."
+        return f"Keine freie Zeit von mindestens {minutes} Minuten gefunden.", overview
     lines = [f"{_day(begin)} {begin:%H:%M}-{end:%H:%M}" for begin, end in free[:limit]]
     more = f"\nEs gibt weitere Lücken; nur die ersten {limit} sind aufgeführt." if len(free) > limit else ""
-    return "\n".join((f"Freie Zeit von mindestens {minutes} Minuten:", *lines)) + more
+    return "\n".join((f"Freie Zeit von mindestens {minutes} Minuten:", *lines)) + more, overview
 
 
 def _clock(text: str) -> dt.time:

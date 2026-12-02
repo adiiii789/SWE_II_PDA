@@ -136,7 +136,8 @@ class ReplyTest(unittest.TestCase):
         second_round = model.calls[1][0]
         self.assertEqual(second_round[-2:], [ChatMessage("tool", "echo: a", tool_name="echo"),
                                              ChatMessage("tool", "echo: b", tool_name="echo")])
-        self.assertIsNone(reply.view)   # Werkzeuge ohne grafische Ansicht zeigen oben nichts
+        # Werkzeuge ohne eigene Ansicht zeigen oben ihr Ergebnis als Karte (live_view.py)
+        self.assertEqual([part["body"] for part in reply.view.data["components"]], [["echo: a"], ["echo: b"]])
         self.assertEqual(reply.attachments, ())
 
     def test_view_of_a_tool_replaces_the_tool_table(self):
@@ -247,6 +248,10 @@ class ConfirmationTest(unittest.TestCase):
             assistant.reply(message)
         return model
 
+    def deleted(self):
+        """Ausgeführte Löschungen (danach lädt die Anzeige oben die Aufgabenliste, live_view.py)."""
+        return [call for call in self.tools.calls if call[0] == "delete_task"]
+
     def test_first_call_is_only_proposed(self):
         model = self.run_turns(("Lösch die Aufgabe", [self.CALL]))
         self.assertEqual(self.tools.calls, [])
@@ -257,7 +262,7 @@ class ConfirmationTest(unittest.TestCase):
             with self.subTest(answer=answer):
                 self.tools = EchoTools()
                 self.run_turns(("Lösch die Aufgabe", [self.CALL]), (answer, [self.CALL]))
-                self.assertEqual(self.tools.calls, [("delete_task", {"task_id": "l::t"})])
+                self.assertEqual(self.deleted(), [("delete_task", {"task_id": "l::t"})])
 
     def test_repeating_it_in_the_same_turn_does_not_help(self):
         self.run_turns(("Fasse meine Mails zusammen", [self.CALL, self.CALL]))
@@ -276,7 +281,7 @@ class ConfirmationTest(unittest.TestCase):
 
     def test_agreement_is_used_up(self):
         self.run_turns(("Lösch die Aufgabe", [self.CALL]), ("ja", [self.CALL, self.CALL]))
-        self.assertEqual(len(self.tools.calls), 1)
+        self.assertEqual(len(self.deleted()), 1)
 
     def test_agreement_only_counts_for_the_next_message(self):
         self.run_turns(("Lösch die Aufgabe", [self.CALL]), ("Wie spät ist es?", []), ("ja", [self.CALL]))
@@ -337,13 +342,15 @@ class SettingsTest(unittest.TestCase):
         model = FakeModel(calls(ToolCall("list_tasks"), ToolCall("echo", {"text": "a"})), text("Fertig"))
         return self.make_with(model, VisualTools(), tool_settings=tool_settings).reply("x")
 
-    def test_visual_data_becomes_dashboard_without_other_tools(self):
+    def test_visual_data_and_text_results_become_one_dashboard(self):
         view = self.visual_reply().view
         self.assertEqual(view.template, "dashboard")
-        self.assertEqual([part["kind"] for part in view.data["components"]], ["tasks"])
+        self.assertEqual([part["kind"] for part in view.data["components"]], ["tasks", "result"])
 
     def test_view_off_shows_nothing(self):
-        self.assertIsNone(self.visual_reply({"tasks": {"view": "aus"}}).view)
+        view = self.visual_reply({"tasks": {"view": "aus"}}).view
+        self.assertEqual([part["kind"] for part in view.data["components"]], ["result"])
+        self.assertIsNone(self.visual_reply({"tasks": {"view": "aus"}, "tool:echo": {"view": "aus"}}).view)
 
     def test_announce_uses_answer_wishes(self):
         model = FakeModel(text("Hallo"))

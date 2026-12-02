@@ -177,7 +177,8 @@ def test_risky_tool_waits_for_agreement(tmp_path, install):
 
     second = install(ResultMessage(result="Gelöscht."), tool_calls=[("delete_task", {"id": "1"})])
     assert eve.reply("ja").text == "Gelöscht."
-    assert eve.tools.calls == [("delete_task", {"id": "1"})]
+    # gelöscht wird genau einmal; danach zeigt die Anzeige oben die Aufgabenliste (live_view.py)
+    assert eve.tools.calls == [("delete_task", {"id": "1"}), ("list_tasks", {})]
     # Der vorgemerkte Aufruf steht mit Argumenten im Verlauf, den Claude mitbekommt.
     assert 'Assistent ruft delete_task auf mit {"id": "1"}' in second.prompts[0]
     assert second.prompts[0].endswith("Neue Nachricht des Nutzers:\nja")

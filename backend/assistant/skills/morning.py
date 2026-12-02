@@ -17,6 +17,8 @@ from collections.abc import Callable
 from typing import Any
 
 from backend.assistant.skills.morning_music import song_for
+from backend.business_views import stock_row
+from backend.business_views import stock_trend as _stock_trend  # noqa: F401  (Tests)
 from backend.assistant.tools import ToolResult
 from backend.proactive import Occasion
 from backend.views import TemplateView
@@ -139,30 +141,10 @@ def _stocks(watchlist: str, data: Any) -> dict[str, Any]:
 
 
 def _quote(quote: dict[str, Any]) -> dict[str, Any]:
-    label = _text(quote["symbol"])
-    try:
-        close, previous_close = _number(quote["close"]), _number(quote["previous_close"])
-        if close <= 0 or previous_close <= 0:
-            raise ValueError("Ungültiger Schlusskurs")
-        percent = round((close / previous_close - 1) * 100, 2)
-        return {"symbol": label, "close": f"{close:.2f}".replace(".", ","),
-                "change": f"{percent:+.2f}".replace(".", ",") if percent else "0,00",
-                "direction": "up" if percent > 0 else "down" if percent < 0 else "flat",
-                "day": f"{dt.date.fromisoformat(quote['day']):%d.%m.}",
-                "trend": _stock_trend([_number(value) for value in quote["closes"]] or [previous_close, close])}
-    except _SOURCE_ERRORS:
-        return {"symbol": label}
-
-
-def _stock_trend(closes: list[float]) -> dict[str, Any]:
-    """Kurslinie aus den Schlusskursen (älteste zuerst); die Endpunkte liegen bei x=2 und x=62."""
-    closes = [close for close in closes if close > 0]
-    if len(closes) < 2:
-        raise ValueError("Zu wenige Kurse für eine Linie")
-    low, high = min(closes), max(closes)
-    ys = [2 + 20 * ((high - close) / (high - low)) if high > low else 12 for close in closes]
-    points = " ".join(f"{2 + 60 * index / (len(ys) - 1):.1f},{y:.1f}" for index, y in enumerate(ys))
-    return {"points": points, "last_y": f"{ys[-1]:.1f}", "sessions": len(ys)}
+    """Dieselbe Kurszeile wie in der Anzeige oben (business_views), im Briefing ohne Fehlertext."""
+    row = stock_row(quote)
+    row.pop("error", None)
+    return row
 
 
 def _calendar_text(calendar: dict[str, Any]) -> str:

@@ -8,9 +8,15 @@ import operator
 _WEEKDAYS = ("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag")
 
 
-def current_time() -> str:
-    now = datetime.datetime.now()
+def current_time(now: datetime.datetime | None = None) -> str:
+    now = now or datetime.datetime.now()
     return f"{_WEEKDAYS[now.weekday()]}, {now:%d.%m.%Y}, {now:%H:%M} Uhr"
+
+
+def time_overview() -> tuple[str, dict]:
+    """Wie current_time, dazu die Daten für die Uhr in der Anzeige der App (backend/business_views.py)."""
+    now = datetime.datetime.now().astimezone()
+    return current_time(now), {"type": "clock", "time": now.isoformat(timespec="seconds")}
 
 
 _OPERATORS = {
@@ -34,4 +40,10 @@ def _evaluate(node: ast.AST) -> float:
 
 
 def calculate(expression: str) -> str:
-    return f"{expression} = {_evaluate(ast.parse(expression, mode='eval'))}"
+    return calculation(expression)[0]
+
+
+def calculation(expression: str) -> tuple[str, dict]:
+    """Wie calculate, dazu Ausdruck und Ergebnis als Daten für die Anzeige der App."""
+    result = _evaluate(ast.parse(expression, mode='eval'))
+    return f"{expression} = {result}", {"type": "calculation", "expression": expression, "result": result}

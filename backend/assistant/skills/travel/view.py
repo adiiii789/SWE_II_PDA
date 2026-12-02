@@ -32,6 +32,8 @@ from backend.integrations import map_tiles, weather
 from backend.integrations.http import IntegrationError
 from backend.integrations.map_tiles import MapTiles
 from backend.integrations.openrouteservice import ATTRIBUTION
+from backend import business_views
+from backend.integrations.geo import Place
 from backend.views import TemplateView
 
 MAP_WIDTH, MAP_HEIGHT, MAP_PADDING = 960, 540, 48   # Kachelpixel; angezeigt halb so groß (scharf beim Vergrößern)
@@ -330,6 +332,37 @@ def _tiles(tiles: MapTiles | None, zoom: int, left: float, top: float,
         shared[key] = {"id": "tile-%d-%d-%d" % key, "size": size, "href": href}
     return [{"x": round(tile_x * size - left, 1), "y": round(tile_y * size - top, 1), "size": size,
              "id": shared[key]["id"]} for key, tile_x, tile_y in placed]
+
+
+PLACE_ZOOM = 16
+PLACE_MAP_HALF = (640, 130)   # Kachelpixel um den Ort; angezeigt halb so groß wie die Routenkarten
+
+
+def place_view(place: Place, title: str, key: str = "", tiles: MapTiles | None = None) -> TemplateView:
+    """Gespeicherte Adresse (Heimat, Ortskürzel) mit kleiner Karte für die Anzeige oben (dashboard)."""
+    data = {"type": "place", "title": title, "key": key, "label": place.label, "map": _place_map(place, tiles)}
+    return TemplateView("dashboard", {"components": business_views.components([data], datetime.datetime.now())})
+
+
+def _place_map(place: Place, tiles: MapTiles | None) -> dict | None:
+    """Kacheln um den Ort; x/y relativ zur Mitte der Karte (dort steht die Markierung). None ohne Kacheln."""
+    if tiles is None:
+        return None
+    size, count = map_tiles.TILE_SIZE, 2 ** PLACE_ZOOM
+    center_x, center_y = map_tiles.pixel(place.lon, place.lat, PLACE_ZOOM)
+    (half_w, half_h) = PLACE_MAP_HALF
+    keys = [(tile_x, tile_y)
+            for tile_y in range(math.floor((center_y - half_h) / size), math.floor((center_y + half_h) / size) + 1)
+            if 0 <= tile_y < count
+            for tile_x in range(math.floor((center_x - half_w) / size), math.floor((center_x + half_w) / size) + 1)]
+    try:
+        with ThreadPoolExecutor(TILE_WORKERS) as pool:
+            hrefs = list(pool.map(lambda key: tiles.data_uri(PLACE_ZOOM, key[0] % count, key[1]), keys))
+    except IntegrationError:
+        return None
+    return {"tiles": [{"x": round(tile_x * size - center_x, 1), "y": round(tile_y * size - center_y, 1),
+                       "size": size, "href": href} for (tile_x, tile_y), href in zip(keys, hrefs)],
+            "attribution": map_tiles.ATTRIBUTION}
 
 
 def duration(seconds: float) -> str:

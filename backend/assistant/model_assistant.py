@@ -167,7 +167,10 @@ class ModelAssistant:
         done = [(call, result) for call, result in tool_log if result.content != CONFIRM_REQUEST]
         live = self.live_view.after_round(done, self.tools, self.settings, self.clock())
         own = [result.view for _, result in done if result.view is not None]
-        return own[-1] if own else live
+        if own:   # sonst ersetzte das Aktualisieren (refresh_view) die eigene Ansicht durch die alte Liste
+            self.live_view.clear()
+            return own[-1]
+        return live
 
     def refresh_view(self) -> TemplateView | None:
         """Anzeige oben mit frischen Daten (ohne Sprachmodell); None, wenn es nichts zu aktualisieren gibt."""

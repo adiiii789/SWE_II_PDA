@@ -1,4 +1,4 @@
-/* Kalender, Aufgaben und Mails (dashboard.html.j2). Nur Theme-Variablen, damit es zu jedem Design passt.
+/* Ansichten der Werkzeuge (dashboard.html.j2): Kalender, Listen und Ergebnis-Karten. Nur Theme-Variablen, damit es zu jedem Design passt.
    Chromium 83: kein gap bei Flexbox (Grid: grid-gap), kein inset, kein :is(), kein color-mix -
    Terminfarben kommen deshalb fertig getönt aus backend/business_views.py.
    Linien und Flächen entstehen aus --text-muted mit Deckkraft bzw. neutralem Grau: Manche Designs
@@ -35,7 +35,8 @@ body[class*="mode-"] .pane { min-width: 0; min-height: 0; display: flex; flex-di
 body[class*="mode-"] .pane-main { flex: 1 1 0; }
 body[class*="mode-"] .pane-main > .card { flex: 1 1 0; }
 body[class*="mode-"] .pane-side > .card { flex: 0 1 auto; }
-body[class*="mode-"] .card-body { flex: 1 1 auto; overflow-y: auto; margin-right: -6px; padding-right: 6px; }
+body[class*="mode-"] .card-body { flex: 1 1 auto; overflow-y: auto; margin-right: -6px; padding-right: 6px;
+  padding-bottom: 2px; }   /* Unterlängen großer Schrift ragen sonst 1 px heraus -> Scrollbalken */
 body[class*="mode-"] .tl, body[class*="mode-"] .mo { flex: 1 1 0; min-height: 0; }
 
 /* nebeneinander: Kalender links, Listen in einer schmaleren Spalte rechts */
@@ -259,3 +260,86 @@ body[class*="mode-"] .mo-cell { min-height: 0; overflow: hidden; }
 .mail-subject { grid-column: 2 / 4; font-size: 12px; color: var(--text-muted);
   overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .mail.unread .mail-subject { color: var(--text); }
+
+/* ---- Ergebnis-Karten (Mail, Anhang, Wetter, Börse, Uhrzeit ...) ------------------------------- */
+.muted { color: var(--text-muted); }
+.prose .text { margin: 0; color: var(--text); white-space: pre-line; line-height: 1.5; font-size: 12.5px;
+  overflow-wrap: anywhere; }
+.prose .text + .text { margin-top: 8px; }
+.prose.quoted { margin-top: 6px; padding-left: 9px; border-left: 2px solid rgba(128, 128, 128, 0.35); }
+.fields { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-gap: 2px 10px; margin: 0 0 8px;
+  font-size: 12px; }
+.fields dt { color: var(--text-muted); }
+.fields dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.files { list-style: none; display: flex; flex-wrap: wrap; margin: 0 0 6px; padding: 0; }
+.files li { display: flex; align-items: baseline; max-width: 100%; margin: 0 6px 6px 0; padding: 2px 8px;
+  border-radius: var(--radius-sm); background: rgba(128, 128, 128, 0.12); font-size: 11.5px; }
+.file-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.files .muted { flex: none; margin-left: 6px; }
+.status { display: flex; align-items: baseline; margin: 0 0 8px; color: var(--text); font-size: 12.5px; }
+.status-mark { flex: none; margin-right: 7px; color: var(--accent); font-weight: 700; }
+
+/* Freie Zeit: je Tag ein Balken von Tagesbeginn bis Tagesende, frei = Akzentfarbe */
+.free-scale { position: relative; height: 13px; margin-left: 2px; font-size: 10px; color: var(--text-muted); }
+.free-scale span { position: absolute; top: 0; -webkit-transform: translateX(-50%); transform: translateX(-50%); }
+.free-scale span:first-child { -webkit-transform: none; transform: none; }
+.free-scale span:last-child { -webkit-transform: translateX(-100%); transform: translateX(-100%); }
+.free-days { list-style: none; margin: 0; padding: 0; }
+.free-days li + li { margin-top: 9px; }
+.free-label { margin-bottom: 3px; font-size: 12px; font-weight: 600; }
+.free-bar { position: relative; height: 12px; overflow: hidden; border-radius: 6px; background: rgba(128, 128, 128, 0.16); }
+.free-past { position: absolute; top: 0; bottom: 0; left: 0; background: rgba(128, 128, 128, 0.22); }
+.free-slot { position: absolute; top: 0; bottom: 0; min-width: 3px; border-radius: 6px; background: var(--accent); }
+.free-times { display: flex; flex-wrap: wrap; margin-top: 4px; font-size: 11px; }
+.free-times .tag { margin: 0 5px 3px 0; }
+
+/* Wetter */
+.weather-icon { width: 22px; height: 22px; flex: none; color: var(--text-muted); }
+.weather-icon.sun, .weather-icon .weather-sun, .weather-icon.storm, .weather-icon.wind { color: var(--warning); }
+.weather-icon.rain { color: var(--link); }
+.wx-now { display: flex; align-items: center; }
+.wx-now .weather-icon { width: 42px; height: 42px; margin-right: 10px; }
+.wx-temp { font-size: 22px; font-weight: 600; line-height: 1.2; }
+.wx-hours { list-style: none; display: flex; margin: 10px 0 0; padding: 0 0 4px; overflow-x: auto; }
+.wx-hours li { flex: 0 0 46px; display: flex; flex-direction: column; align-items: center; padding: 4px 0;
+  border-radius: var(--radius-sm); background: rgba(128, 128, 128, 0.08); font-size: 11px; }
+.wx-hours li + li { margin-left: 5px; }
+.wx-hours .weather-icon { margin: 3px 0; }
+.wx-none { height: 22px; margin: 3px 0; }
+.wx-days { list-style: none; margin: 10px 0 0; padding: 0; }
+.wx-days li { display: flex; align-items: center; padding: 4px 0; border-top: var(--bw) solid rgba(128, 128, 128, 0.18);
+  font-size: 12px; }
+.wx-day { flex: 0 0 84px; }
+.wx-days .weather-icon { margin-right: 8px; }
+.wx-cond { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.wx-range { flex: none; margin-left: 8px; font-variant-numeric: tabular-nums; }
+.source { margin: 8px 0 0; font-size: 10.5px; color: var(--text-muted); }
+
+/* Börse */
+.quotes { list-style: none; margin: 0; padding: 0; font-variant-numeric: tabular-nums; }
+.quotes li { display: flex; align-items: center; padding: 6px 0; }
+.quotes li + li { border-top: var(--bw) solid rgba(128, 128, 128, 0.18); }
+.q-symbol { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12.5px; }
+.q-trend { flex: none; width: 64px; height: 22px; margin: 0 10px; color: var(--link); }
+.q-trend.up { color: #3FA66B; }
+.q-trend.down { color: var(--danger); }
+.q-close { flex: 0 0 64px; text-align: right; font-size: 12.5px; }
+.q-change { flex: 0 0 68px; text-align: right; font-size: 12px; font-weight: 600; }
+.q-change.up { color: #3FA66B; }
+.q-change.down { color: var(--danger); }
+.q-error { flex: 0 1 auto; font-size: 11.5px; text-align: right; }
+
+/* Uhrzeit und Rechnung */
+.big-value { font-family: var(--font-heading); font-size: 34px; font-weight: 600; line-height: 1.3;
+  font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.calc-expr { font-size: 13px; overflow-wrap: anywhere; }
+
+/* Gespeicherter Ort mit Karte (Kacheln liegen relativ zur Mitte, dort steht die Markierung) */
+.place-label { margin: 0 0 8px; color: var(--text); font-size: 12.5px; }
+.place-map { position: relative; height: 130px; overflow: hidden; border-radius: var(--radius-sm);
+  background: rgba(128, 128, 128, 0.12); }
+.place-map img { position: absolute; display: block; max-width: none; }
+.place-pin { position: absolute; left: 50%; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px;
+  border: 2px solid #fff; border-radius: 50%; background: var(--accent); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4); }
+.place-credit { position: absolute; right: 0; bottom: 0; padding: 1px 5px; font-size: 9.5px; color: #333;
+  background: rgba(255, 255, 255, 0.75); }

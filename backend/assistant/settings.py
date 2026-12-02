@@ -164,9 +164,22 @@ ANSWER_SETTINGS: tuple[Setting, ...] = (
 )
 
 # --- Werkzeuge ------------------------------------------------------------------------
+# Jedes Werkzeug zeigt sein Ergebnis grafisch über dem Chat (backend/business_views.py, live_view.py)
+VIEW_SETTING = Setting("view", "Anzeige oben", "choice", "an", (
+    Choice("an", "Grafisch anzeigen"),
+    Choice("aus", "Nicht anzeigen"),
+), help="Im Anzeigebereich über dem Chat, z. B. Termine als Kalender, Aufgaben zum Abhaken, Mails als "
+        "Postfach, Wetter mit Stundenverlauf, Kurse mit Kurslinie")
+# Steht die Anzeige an, muss das Modell Listen nicht abschreiben (nur bei diesen Gruppen; eine Uhrzeit oder
+# ein Rechenergebnis gehört trotzdem in die Antwort)
+VISUAL_HINT = ("Die Liste sieht der Nutzer zusätzlich grafisch über dem Chat (Kalender, Aufgaben zum Abhaken, "
+               "Postfach, Wetter, Kurse). Fasse im Text zusammen, statt jeden Eintrag zu wiederholen.")
+LIST_GROUPS = ("mail", "calendar", "tasks", "weather_stocks")
+
 TOOL_SETTINGS: tuple[Setting, ...] = (
     Setting("enabled", "Nutzen", "bool", True,
             help="Aus: Das Sprachmodell bekommt diese Werkzeuge nicht angeboten"),
+    VIEW_SETTING,
     Setting("detail", "Ergebnis im Chat", "choice", "normal", (
         Choice("kurz", "Nur das Wichtigste",
                "Gib Ergebnisse von {group} nur knapp wieder: das Wichtigste in ein, zwei Sätzen."),
@@ -177,16 +190,6 @@ TOOL_SETTINGS: tuple[Setting, ...] = (
             help="z. B. \"als Tabelle\", \"Uhrzeit immer mit Sekunden\", \"nur Ergebnis, keine Rechenwege\"",
             instruction="Darstellung von {group}: {value}"),
 )
-# Nur für Gruppen, deren Listen die App grafisch zeigt (backend/business_views.py): Mail, Kalender, Aufgaben
-VIEW_SETTING = Setting("view", "Anzeige oben", "choice", "an", (
-    Choice("an", "Grafisch anzeigen"),
-    Choice("aus", "Nicht anzeigen"),
-), help="Im Anzeigebereich über dem Chat: Termine als Kalender, Aufgaben zum Abhaken, Mails als Postfach")
-# Steht die Anzeige an, muss das Modell die Liste nicht abschreiben
-VISUAL_HINT = ("Die Liste sieht der Nutzer zusätzlich grafisch über dem Chat (Kalender, Aufgaben zum Abhaken, "
-               "Postfach). Fasse im Text zusammen, statt jeden Eintrag zu wiederholen.")
-
-
 @dataclass(frozen=True)
 class ToolGroup:
     """Werkzeuge, die zusammen eingestellt werden, ggf. mit Zusatzfeldern (`extra`)."""
@@ -203,7 +206,6 @@ class ToolGroup:
 
 
 MAIL_SETTINGS: tuple[Setting, ...] = (
-    VIEW_SETTING,
     Setting("fields", "Angaben je Mail", "multi", ["sender", "subject", "date"], (
         Choice("sender", "Absender"),
         Choice("subject", "Betreff"),
@@ -231,14 +233,12 @@ MAIL_SETTINGS: tuple[Setting, ...] = (
 )
 
 CALENDAR_SETTINGS: tuple[Setting, ...] = (
-    VIEW_SETTING,
     Setting("confirm_create", "Vor dem Erstellen nachfragen", "bool", True,
             instruction="Nenne vor dem Erstellen eines Termins Titel, Datum und Uhrzeit "
                         "und erstelle ihn erst nach Bestätigung des Nutzers."),
 )
 
 TASKS_SETTINGS: tuple[Setting, ...] = (
-    VIEW_SETTING,
     Setting("confirm_create", "Vor dem Erstellen nachfragen", "bool", True,
             instruction="Nenne vor dem Erstellen einer Aufgabe Titel und Fälligkeitsdatum "
                         "und erstelle sie erst nach Bestätigung des Nutzers."),
@@ -301,7 +301,7 @@ class AssistantSettings:
         return self.tool_values(tool)["enabled"]
 
     def view_shown(self, tool: str) -> bool:
-        """Ergebnis grafisch oben zeigen? Nur Gruppen mit VIEW_SETTING (Mail, Kalender, Aufgaben)."""
+        """Ergebnis grafisch oben zeigen (Einstellung "Anzeige oben" der Gruppe)?"""
         return self.tool_values(tool).get("view") == "an"
 
     # --- fürs Sprachmodell ---------------------------------------------------------------
@@ -318,7 +318,7 @@ class AssistantSettings:
             label = f"{group.title} ({', '.join(group.tools)})" if group.id.startswith("tool:") else group.title
             texts = [text for setting in group.settings
                      if (text := setting.instruction_for(values[setting.key], f'"{group.title}"'))]
-            if values.get("view") == "an" and values["detail"] != "vollstaendig":
+            if group.id in LIST_GROUPS and values.get("view") == "an" and values["detail"] != "vollstaendig":
                 texts.append(VISUAL_HINT)
             if texts:
                 tool_lines.append(f"- {label}: " + " ".join(texts))

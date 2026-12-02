@@ -94,15 +94,16 @@ class ValuesTest(unittest.TestCase):
         group = settings.group_of("get_weather")
         self.assertEqual((group.id, group.title, group.tools), ("tool:get_weather", "get_weather", ("get_weather",)))
         settings.save(tools={"tool:get_weather": {"notes": "Temperatur fett"}})
-        self.assertFalse(settings.view_shown("get_weather"))   # keine grafische Ansicht für fremde Werkzeuge
+        self.assertTrue(settings.view_shown("get_weather"))   # auch fremde Werkzeuge: Ergebnis als Karte oben
         self.assertEqual(settings.tool_values("get_weather")["notes"], "Temperatur fett")
 
     def test_view_shown_for_visual_groups(self):
         settings = AssistantSettings(MemoryStore())
         self.assertTrue(settings.view_shown("list_tasks"))
-        self.assertFalse(settings.view_shown("calculate"))
-        settings.save(tools={"tasks": {"view": "aus"}})
+        self.assertTrue(settings.view_shown("calculate"))      # jede Gruppe hat "Anzeige oben"
+        settings.save(tools={"tasks": {"view": "aus"}, "basics": {"view": "aus"}})
         self.assertFalse(settings.view_shown("list_tasks"))
+        self.assertFalse(settings.view_shown("calculate"))
 
     def test_old_table_values_fall_back(self):
         store = MemoryStore()
@@ -207,7 +208,7 @@ class FormTest(unittest.TestCase):
         self.assertIn("max", [field["key"] for field in groups["mail"]["fields"]])
         weather = groups["tool:get_weather"]
         self.assertEqual(weather["description"], "Wetter von einem neuen Server")
-        self.assertEqual([field["key"] for field in weather["fields"]], ["enabled", "detail", "notes"])
+        self.assertEqual([field["key"] for field in weather["fields"]], ["enabled", "view", "detail", "notes"])
 
     def test_known_group_without_tools_is_marked_unavailable(self):
         groups = {group["id"]: group for group in AssistantSettings(MemoryStore()).form([])["tools"]}

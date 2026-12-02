@@ -325,6 +325,16 @@ class AttachmentTest(ImapTestCase):
         self.assertEqual(result.files[1].path.read_bytes(), b"\xff\xd8bild")
         self.assertIn("foto.jpg (6 B, image/jpeg, kein Text auslesbar)", result.text)
 
+    def test_read_email_and_attachment_bring_data_for_the_view(self):
+        mail = raw_mail(attachments=[("b.csv", b"Name;Ort\nMax;Wien", "text/csv")])
+        data = self.run_with(FakeImap({3: mail}), inbox.read_email, "3").data
+        self.assertEqual((data["type"], data["uid"]), ("mail", "3"))
+        self.assertEqual([item["name"] for item in data["attachments"]], ["b.csv"])
+        self.assertIn("body", data)
+        document = self.run_with(FakeImap({3: mail}), inbox.read_attachment, "3", 1).data
+        self.assertEqual((document["type"], document["name"], document["text"], document["parts"]),
+                         ("document", "b.csv", "Name;Ort\nMax;Wien", 1))
+
     def test_mail_without_attachments(self):
         result = self.run_with(FakeImap({1: raw_mail()}), inbox.read_email, "1")
         self.assertEqual(result.files, ())

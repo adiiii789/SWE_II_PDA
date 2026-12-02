@@ -58,7 +58,14 @@ class PdaServerTest(unittest.TestCase):
         self.assertEqual(set(tools["read_attachment"].input_schema["properties"]), {"uid", "index", "part"})
 
     def test_calculate(self):
-        self.assertEqual(self.provider.call_tool("calculate", {"expression": "6 * 7"}).content, "6 * 7 = 42")
+        result = self.provider.call_tool("calculate", {"expression": "6 * 7"})
+        self.assertEqual(result.content, "6 * 7 = 42")
+        self.assertEqual(result.data, {"type": "calculation", "expression": "6 * 7", "result": 42})
+
+    def test_current_time_with_data_for_the_clock(self):
+        result = self.provider.call_tool("get_current_time", {})
+        self.assertEqual(result.data["type"], "clock")
+        self.assertIn("Uhr", result.content)
 
     def test_invalid_expression_message_reaches_model(self):
         result = self.provider.call_tool("calculate", {"expression": "open('x')"})

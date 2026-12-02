@@ -6,7 +6,7 @@ from collections.abc import Callable
 from typing import Any
 
 from backend.assistant.skills.travel.service import HomeAddressMissing, PlaceNotFound, TravelService
-from backend.assistant.skills.travel.view import summary, trip_view
+from backend.assistant.skills.travel.view import place_view, summary, trip_view
 from backend.assistant.tools import ToolResult, ToolSpec, UnknownToolError
 from backend.integrations.http import IntegrationError
 
@@ -118,12 +118,16 @@ class TravelTools:
         return ToolResult(summary(plan, title, True), view=trip_view(plan, title, True, service.tiles))
 
     def _set_place(self, arguments: dict[str, Any]) -> ToolResult:
-        place = self._service().set_place_alias(arguments["key"], arguments["address"])
-        return ToolResult(f"Ortskürzel gespeichert: {arguments['key']} = {place.label}")
+        service = self._service()
+        place = service.set_place_alias(arguments["key"], arguments["address"])
+        return ToolResult(f"Ortskürzel gespeichert: {arguments['key']} = {place.label}",
+                          view=place_view(place, "Ortskürzel gespeichert", arguments["key"], service.tiles))
 
     def _set_home(self, arguments: dict[str, Any]) -> ToolResult:
-        place = self._service().set_home_address(arguments["address"])
-        return ToolResult(f"Heimatadresse gespeichert: {place.label}")
+        service = self._service()
+        place = service.set_home_address(arguments["address"])
+        return ToolResult(f"Heimatadresse gespeichert: {place.label}",
+                          view=place_view(place, "Heimatadresse gespeichert", tiles=service.tiles))
 
 
 def _parse_time(text: str) -> datetime.datetime:

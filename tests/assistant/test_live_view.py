@@ -8,6 +8,10 @@ from backend.assistant.settings import AssistantSettings
 from backend.assistant.tools import ToolResult
 
 NOW = datetime.datetime(2026, 11, 12, 14, 0)
+WEATHER = {"type": "weather", "location": "Stuttgart", "days": [
+    {"date": "2026-11-12", "low": 3, "high": 9, "condition": "Sonnig", "icon": "sun",
+     "hours": [{"time": "15:00", "temp": 8, "condition": "Sonnig", "icon": "sun"}]}]}
+CLOCK = {"type": "clock", "time": "2026-11-12T14:00:00+01:00"}
 
 
 class MemoryPreferences:
@@ -31,6 +35,7 @@ class TaskTools:
         self.titles = {"l::1": "Steuer"}
         self.calls = []
         self.fail = False
+        self.extra = {}   # weitere Werkzeuge: Name -> ToolResult
 
     def list_tools(self):
         return []
@@ -39,6 +44,8 @@ class TaskTools:
         self.calls.append((name, arguments))
         if self.fail:
             raise ConnectionError("offline")
+        if name in self.extra:
+            return self.extra[name]
         if name == "list_tasks":
             tasks = [{"id": key, "title": title} for key, title in self.titles.items()]
             return ToolResult("Aufgaben ...", data={"type": "tasks", "tasks": tasks})
@@ -97,12 +104,51 @@ class LiveViewTest(unittest.TestCase):
         self.assertEqual(self.tools.calls[-1][0], "list_tasks")
         self.assertEqual(len(self.tools.calls), 2)
 
-    def test_unrelated_tools_keep_the_view(self):
+    def test_text_results_of_other_tools_become_a_card(self):
         self.round(("list_tasks", {}))
-        self.assertIsNone(self.round(("get_current_time", {})))
+        view = self.round(("echo", {}))
+        self.assertEqual([(part["kind"], part["body"]) for part in view.data["components"]], [("result", ["ok"])])
+        self.assertEqual(self.live.calls, [])   # die Anzeige zeigt jetzt nur noch das Ergebnis
+        self.assertEqual(self.live.refresh(self.tools, self.settings, NOW).data, view.data)
 
-    def test_change_without_shown_view_does_nothing(self):
-        self.assertIsNone(self.round(("update_task", {"task_id": "l::1", "title": "Neu"})))
+    def test_own_data_becomes_a_card_and_is_never_called_again(self):
+        self.tools.extra["get_weather_forecast"] = ToolResult("Wetter ...", data=WEATHER)
+        view = self.round(("list_tasks", {}), ("get_weather_forecast", {"location": "Stuttgart"}))
+        self.assertEqual([part["kind"] for part in view.data["components"]], ["tasks", "weather"])
+        self.round(("update_task", {"task_id": "l::1", "title": "Neu"}))
+        view = self.live.refresh(self.tools, self.settings, NOW)
+        self.assertEqual([part["kind"] for part in view.data["components"]], ["tasks", "weather"])
+        self.assertEqual(titles(view), ["Neu"])
+        self.assertEqual([name for name, _ in self.tools.calls].count("get_weather_forecast"), 1)
+
+    def test_clock_only_when_nothing_else_is_shown(self):
+        self.tools.extra["get_current_time"] = ToolResult("Montag", data=CLOCK)
+        view = self.round(("get_current_time", {}))
+        self.assertEqual([part["kind"] for part in view.data["components"]], ["clock"])
+        view = self.round(("get_current_time", {}), ("list_tasks", {}))
+        self.assertEqual([part["kind"] for part in view.data["components"]], ["tasks"])
+
+    def test_change_without_shown_list_shows_the_area(self):
+        view = self.round(("update_task", {"task_id": "l::1", "title": "Neu"}))
+        self.assertEqual(titles(view), ["Neu"])
+        self.assertEqual(self.tools.calls[-1], ("list_tasks", {}))
+
+    def test_new_event_shows_its_day(self):
+        self.tools.extra["create_calendar_event"] = ToolResult("Termin erstellt", data={"result": "Termin erstellt"})
+        self.round(("create_calendar_event", {"title": "Zahnarzt", "start": "2026-11-20T09:00"}))
+        self.assertEqual(self.tools.calls[-1], ("list_calendar_events", {"start_date": "2026-11-20", "days": 1}))
+
+    def test_sent_mail_is_shown_but_never_sent_again(self):
+        self.tools.extra["send_email"] = ToolResult("Gesendet an Anna", data={
+            "type": "mail_out", "action": "sent", "status": "Gesendet an Anna", "subject": "Hi", "body": "Hallo"})
+        view = self.round(("send_email", {"subject": "Hi", "body": "Hallo"}))
+        self.assertEqual(view.data["components"][0]["title"], "Mail gesendet")
+        self.live.refresh(self.tools, self.settings, NOW)
+        self.assertEqual([name for name, _ in self.tools.calls].count("send_email"), 1)
+
+    def test_view_off_hides_the_card(self):
+        self.settings.save(tools={"tool:echo": {"view": "aus"}})
+        self.assertIsNone(self.round(("echo", {})))
 
     def test_failed_reload_keeps_the_view(self):
         self.round(("list_tasks", {}))
