@@ -64,19 +64,18 @@ class ClaudeApiModel:
         key = self.api_key()
         if not key:
             raise ClaudeApiError("Für Claude (API) fehlt der API-Schlüssel - einzutragen unter ⚙ → Zugangsdaten.")
+        if self._client is not None and key == self._client_key:
+            return self._client
         try:
             import anthropic
         except ImportError:
             raise ClaudeApiError("Für Claude (API) fehlt das Paket anthropic (pip install anthropic).") from None
-        if self._client is None or key != self._client_key:
-            self._client = anthropic.Anthropic(api_key=key)
-            self._client_key = key
+        self._client = anthropic.Anthropic(api_key=key)
+        self._client_key = key
         return self._client
 
     def chat(self, messages: Sequence[ChatMessage], tools: Sequence[ToolSpec] = ()) -> ModelResponse:
-        import anthropic
-
-        client = self._get_client()
+        client = self._get_client()   # meldet ein fehlendes Paket anthropic verständlich
         if tools:
             self._tools = [_tool_to_claude(spec) for spec in tools]
         params: dict[str, Any] = {}
@@ -98,16 +97,11 @@ class ClaudeApiModel:
                 model=self.name, max_tokens=self.max_tokens, messages=_messages_to_claude(messages),
                 thinking={"type": "adaptive", "block_binding": {"prefix_mismatch_behavior": "drop_block"}},
                 cache_control=_CACHE, betas=betas, **params)
-        except anthropic.AuthenticationError:
-            raise ClaudeApiError("API-Schlüssel ungültig (⚙ → Zugangsdaten)") from None
-        except anthropic.PermissionDeniedError as error:
-            raise ClaudeApiError(f"Kein Zugriff: {error.message}") from None
-        except anthropic.RateLimitError:
-            raise ClaudeApiError("Zu viele Anfragen - kurz warten und noch einmal versuchen") from None
-        except anthropic.APIStatusError as error:
-            raise ClaudeApiError(error.message) from None
-        except anthropic.APIConnectionError:
-            raise ClaudeApiError("Claude ist nicht erreichbar. Internetverbindung da?") from None
+        except Exception as error:
+            message = _error_message(error)
+            if message is None:
+                raise
+            raise ClaudeApiError(message) from None
 
         usage = response.usage
         log.info("Claude %s: %s Tokens Eingabe (+%s aus dem Cache), %s Ausgabe", response.model,
@@ -121,6 +115,25 @@ class ClaudeApiModel:
         text = "\n".join(block.text for block in response.content if block.type == "text").strip()
         return ModelResponse(ChatMessage("assistant", text, calls,
                                          provider_content={_PROVIDER_KEY: list(response.content)}))
+
+
+def _error_message(error: Exception) -> str | None:
+    """Verständliche Meldung zu einem Fehler des SDK anthropic; None für alle anderen Fehler."""
+    try:
+        import anthropic
+    except ImportError:   # kein SDK, aber ein Client (z. B. in Tests): kein SDK-Fehler
+        return None
+    if isinstance(error, anthropic.AuthenticationError):
+        return "API-Schlüssel ungültig (⚙ → Zugangsdaten)"
+    if isinstance(error, anthropic.PermissionDeniedError):
+        return f"Kein Zugriff: {error.message}"
+    if isinstance(error, anthropic.RateLimitError):
+        return "Zu viele Anfragen - kurz warten und noch einmal versuchen"
+    if isinstance(error, anthropic.APIStatusError):
+        return error.message
+    if isinstance(error, anthropic.APIConnectionError):
+        return "Claude ist nicht erreichbar. Internetverbindung da?"
+    return None
 
 
 def _tool_to_claude(spec: ToolSpec) -> dict[str, Any]:

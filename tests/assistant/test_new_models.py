@@ -144,6 +144,14 @@ class ClaudeApiTest(unittest.TestCase):
         self.assertEqual([block["tool_use_id"] for block in converted[2]["content"]], ["t1", "call_2_1"])
         self.assertEqual(converted[3], {"role": "assistant", "content": [{"type": "text", "text": "Sonnig"}]})
 
+    def test_missing_package_is_reported(self):
+        # anthropic ist optional (requirements-claude.txt) - ohne Paket eine verständliche Meldung, kein ImportError
+        model = ClaudeApiModel(["claude-opus-5-5"], lambda: "k")
+        model.name = "claude-opus-5-5"
+        with mock.patch.dict("sys.modules", {"anthropic": None}):
+            with self.assertRaisesRegex(ClaudeApiError, "pip install anthropic"):
+                model.chat([ChatMessage("user", "x")])
+
     def test_chat_with_fake_client(self):
         block_text = SimpleNamespace(type="text", text="Hallo")
         block_tool = SimpleNamespace(type="tool_use", name="web_search", input={"query": "x"}, id="t9")
