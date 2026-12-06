@@ -4,6 +4,10 @@
       "command": "python",
       "args": ["mcp_servers/pda_server.py"]
     },
+    "web": {
+      "command": "python",
+      "args": ["mcp_servers/web_server.py"]
+    },
     "demo": {
       "command": "python",
       "args": ["mcp_servers/demo_server.py"],

@@ -9,8 +9,16 @@ from PyQt5.QtGui import QCursor, QGuiApplication
 from PyQt5.QtWidgets import QApplication, QVBoxLayout, QWidget
 
 from backend import config
-from backend.desktop.foreground import bring_to_front
+from backend.desktop.foreground import bring_to_front, fullscreen_screen_name, set_topmost
 from backend.desktop.layout import popup_size, ui_scale
+
+
+def screen_beside_fullscreen(busy: str, anchor_screen, screens) -> object | None:
+    """Bildschirm für ein Popup, das sich von selbst öffnet, während eine App im Vollbild läuft (busy: Gerätename
+    ihres Bildschirms): der des Symbols, wenn das Spiel woanders läuft, sonst ein anderer - None, wenn es keinen gibt."""
+    if anchor_screen is not None and anchor_screen.name() != busy:
+        return anchor_screen
+    return next((screen for screen in screens if screen.name() != busy), None)
 
 
 def popup_geometry(anchor: QPoint, available: QRect, width: int, height: int, from_top: bool) -> QRect:
@@ -29,11 +37,16 @@ class PopupWindow(QWidget):
     # Ebenso aus jedem Thread: Popup von selbst öffnen (proaktive Meldung), wie bei einem Klick
     # aufs Tray-Icon - an dem Punkt, den anchor() liefert (Application: Mitte des Tray-Icons).
     show_requested = pyqtSignal()
+    opened = pyqtSignal()   # sichtbar geworden (z. B. Stimme wieder laden)
     outside_click_detected = pyqtSignal()
+    # Aus jedem Thread: Mikus Bühne im Popup an/aus (Darstellung "intern", api.set_character_mode)
+    stage_requested = pyqtSignal(bool)
 
     def __init__(self, content: QWidget):
         super().__init__()
         self._enlarged = False
+        self._stage = False
+        self._topmost = False   # über einer Vollbild-App geöffnet (unobtrusive)
         self._last_anchor: QPoint | None = None
         self._outside_click_monitor = None
         self.anchor: Callable[[], QPoint] = lambda: (self._screen().availableGeometry().topRight()
@@ -46,6 +59,7 @@ class PopupWindow(QWidget):
         # Begleiter rechts neben dem Popup, obwohl das Popup selbst ganz rechts am Tray sitzt
         self.side_reserve: Callable[[], tuple[int, int]] = lambda: (0, 0)
         self.enlarge_requested.connect(self.set_enlarged)
+        self.stage_requested.connect(self.set_stage)
         self.show_requested.connect(self._on_show_requested)
         self.outside_click_detected.connect(self._hide_after_outside_click)
         # Qt.Popup fängt Klicks aufs Tray-Icon selbst ab und verliert unter Cocoa den Fokus.
@@ -65,6 +79,13 @@ class PopupWindow(QWidget):
         margin = config.POPUP_MARGIN_PX
         layout.setContentsMargins(margin, margin, margin, margin)
         layout.addWidget(content)
+
+        # Bühne (intern): Der Blick der Figur folgt dem Mauszeiger auch außerhalb des Popups - die Seite bekommt
+        # ihn regelmäßig (frontend/character.js: Character.pointer), wie im Plugin der Toolbar.
+        self._pointer = QPoint(-99999, -99999)
+        self._pointer_timer = QTimer(self)
+        self._pointer_timer.setInterval(config.STAGE_POINTER_MS)
+        self._pointer_timer.timeout.connect(self._send_pointer)
 
         self._animation = QPropertyAnimation(self, b"geometry")
         self._animation.setDuration(config.POPUP_ANIMATION_MS)
@@ -86,6 +107,9 @@ class PopupWindow(QWidget):
         take_focus: Fokus anfordern, auch wenn die App bisher im Hintergrund war.
         """
         self._show_with_corner(corner)
+        # Ganz oben, solange es offen ist - sonst läge es z. B. unter einem Spiel im Vollbild, das sich selbst
+        # über alles legt. Schadet nicht: Das Popup schließt sich ohnehin, sobald man woanders hinklickt.
+        self._topmost = set_topmost(int(self.winId()), True)
         if take_focus:
             bring_to_front(int(self.winId()))
         self.raise_()
@@ -95,8 +119,36 @@ class PopupWindow(QWidget):
             self._outside_click_monitor = OutsideClickMonitor(self.outside_click_detected.emit)
 
     def _on_show_requested(self) -> None:
-        if not self.isVisible():   # ist es schon offen, steht die Meldung ohnehin im Chat
+        if self.isVisible():   # ist es schon offen, steht die Meldung ohnehin im Chat
+            return
+        busy = fullscreen_screen_name()
+        if busy is None:
             self.show_at(self.anchor(), take_focus=True)
+            return
+        # Ein Spiel o. Ä. im Vollbild: Das Popup läge darunter, und ihm den Fokus zu nehmen, kann es minimieren.
+        # Also ganz oben und ohne Fokus - auf dem Bildschirm des Symbols oder, wenn das Spiel dort läuft, auf
+        # einem anderen (Ecke unten rechts bzw. oben rechts unter macOS).
+        anchor = self.anchor()
+        target = screen_beside_fullscreen(busy, QGuiApplication.screenAt(anchor), QGuiApplication.screens())
+        if target is not None and target is not QGuiApplication.screenAt(anchor):
+            area = target.availableGeometry()
+            anchor = area.topRight() if sys.platform == "darwin" else area.bottomRight()
+        self.show_unobtrusive(anchor)
+
+    def show_unobtrusive(self, corner: QPoint) -> None:
+        """Ganz oben einfahren, ohne den Fokus zu nehmen (über einer Vollbild-App)."""
+        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
+        try:
+            self._show_with_corner(corner)
+        finally:
+            self.setAttribute(Qt.WA_ShowWithoutActivating, False)
+        self.raise_()
+        self._topmost = set_topmost(int(self.winId()), True)
+
+    def _clear_topmost(self) -> None:
+        if self._topmost:
+            set_topmost(int(self.winId()), False)
+            self._topmost = False
 
     def _show_with_corner(self, corner: QPoint) -> None:
         self._last_anchor = QPoint(corner)
@@ -125,6 +177,44 @@ class PopupWindow(QWidget):
         self._place((self._last_anchor or self.anchor()) if from_top
                     else self.geometry().bottomRight() + QPoint(1, 1))
 
+    @property
+    def stage(self) -> bool:
+        return self._stage
+
+    def set_stage(self, stage: bool) -> None:
+        """Bühne im Popup an/aus: andere Größe (breiter), Mauszeiger für den Blick der Figur."""
+        stage = bool(stage)
+        if stage == self._stage:
+            return
+        self._stage = stage
+        self._update_pointer_timer()
+        if self.isVisible():
+            self.set_enlarged(self._enlarged)
+
+    def _update_pointer_timer(self) -> None:
+        if self._stage and self.isVisible():
+            self._pointer_timer.start()
+        else:
+            self._pointer_timer.stop()
+
+    def _send_pointer(self) -> None:
+        page = getattr(self.content, "page", None)
+        if page is None:
+            return
+        position = self.content.mapFromGlobal(QCursor.pos())
+        if position == self._pointer:
+            return
+        self._pointer = position
+        zoom = self.content.zoomFactor() if hasattr(self.content, "zoomFactor") else 1.0
+        page().runJavaScript(f"window.Character && Character.pointer({position.x() / zoom:.1f}, "
+                             f"{position.y() / zoom:.1f});")
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self._update_pointer_timer()
+        if not event.spontaneous():
+            self.opened.emit()
+
     def adapt_to_screens(self) -> None:
         """Bildschirme haben sich geändert (backend/desktop/screens.py), z. B. Beamer angesteckt und
         dupliziert: Maßstab, Größe und Lage neu berechnen - am Symbol, das jetzt woanders liegen kann.
@@ -152,7 +242,7 @@ class PopupWindow(QWidget):
         set_scale = getattr(self.content, "set_ui_scale", None)   # Web-Ansicht; in Tests ein QLabel
         if set_scale is not None:
             set_scale(scale)
-        return popup_size(available.width(), available.height(), scale, self._enlarged)
+        return popup_size(available.width(), available.height(), scale, self._enlarged, self._stage)
 
     def _available(self) -> QRect:
         left, right = self.side_reserve()
@@ -168,6 +258,8 @@ class PopupWindow(QWidget):
 
     def hideEvent(self, event) -> None:  # noqa: N802
         self._animation.stop()
+        self._clear_topmost()
+        self._pointer_timer.stop()
         if self._outside_click_monitor is not None:
             self._outside_click_monitor.close()
             self._outside_click_monitor = None

@@ -32,7 +32,13 @@
       </div>
     </div>
     <div id="chat-toolbar">
+      <!-- Miku (character.js): intern = Bühne im Fenster, extern = Begleiter daneben; nur mit Miku sichtbar -->
+      <div id="character-choice" class="segmented" role="radiogroup" title="Miku im Fenster (intern) oder daneben (extern)" hidden>
+        <button type="button" data-mode="internal" role="radio">Intern</button>
+        <button type="button" data-mode="external" role="radio">Extern</button>
+      </div>
       <button type="button" id="chats-button" class="icon-button" data-icon="chats" title="Gespeicherte Chats öffnen oder neuen Chat beginnen">Chats</button>
+      <button type="button" id="save-chat-button" class="icon-button" data-icon="bookmark" title="Chat speichern - sonst ist er temporär" aria-pressed="false">Speichern</button>
       <button type="button" id="design-button" class="icon-button" data-icon="palette" title="Design und Avatar auswählen">Design</button>
       <button type="button" id="chat-max-button" class="icon-button" data-icon="chat-max" title="Ansicht ausblenden, Chat über die ganze Höhe">⇕ Chat groß</button>
       <button type="button" id="enlarge-button" class="icon-button" data-icon="enlarge" title="Fenster vergrößern">⤢ Fenster groß</button>
@@ -43,6 +49,10 @@
   <!-- sandbox ohne allow-same-origin: Inhalte im iframe kommen nicht an die
        Popup-Seite und damit nicht an die Python-Funktionen heran. -->
   <iframe id="view-frame" title="Anzeige" sandbox="allow-scripts"></iframe>
+
+  <!-- Mikus Bühne (character.js, frontend/miku/viewer.html?mode=stage vom lokalen Server): fremder Ursprung,
+       spricht nur per postMessage mit dieser Seite. Ersetzt in der Darstellung "intern" Ansicht und Splitter. -->
+  <iframe id="stage-frame" title="Miku" allow="autoplay" hidden></iframe>
 
   <!-- Ziehen ändert die Aufteilung zwischen Ansicht und Chat, Doppelklick: wieder automatisch (so hoch, wie die Ansicht es braucht) -->
   <div id="splitter" title="Ziehen: Größe von Ansicht und Chat ändern · Doppelklick: automatische Höhe"></div>
@@ -64,6 +74,10 @@
       <input id="message-input" placeholder="Nachricht an den Assistenten …" autocomplete="off">
       <!-- Sprachmodell; bleibt versteckt, wenn der Assistent keins nutzt -->
       <select id="model-select" title="Sprachmodell" hidden></select>
+      <!-- Denkmodus: gründlicher, aber langsamer (Ollama-Modelle mit Denkmodus, Claude API) -->
+      <button type="button" id="think-button" class="icon-button" data-icon="think" title="Denkmodus einschalten" aria-pressed="false" hidden>💭</button>
+      <!-- Verlauf aus-/einblenden; auf der Miku-Bühne samt Chat-Karte (popup.js, toggleHistory) -->
+      <button type="button" id="history-button" class="icon-button" data-icon="history" title="Chatverlauf ausblenden" aria-pressed="false">Verlauf</button>
       <span class="composer-gap"></span>
       <!-- Vorlesen: Klick schaltet es ein/aus, während vorgelesen wird unterbricht er; versteckt ohne Sprachausgabe -->
       <button type="button" id="speak-button" class="icon-button" data-icon="speaker" title="Vorlesen ausschalten" aria-pressed="true" hidden>🔊</button>
@@ -101,6 +115,8 @@
       <button type="button" id="chats-close" class="icon-button small" data-icon="close" title="Schließen (Escape)">✕</button>
     </header>
     <button type="button" id="chats-new" class="primary">＋ Neuer Chat</button>
+    <div id="chats-note" hidden>Der aktuelle Chat ist temporär und geht beim Wechsel verloren.
+      <button type="button" id="chats-note-save">Speichern</button></div>
     <input id="chats-search" type="search" placeholder="Chats durchsuchen …" autocomplete="off">
     <div id="chats-list" role="list"></div>
     <div id="chats-status" aria-live="polite"></div>
@@ -115,6 +131,7 @@
         <button type="button" data-tab="tools">Werkzeuge</button>
         <button type="button" data-tab="proactive" title="Proaktive Meldungen">Meldungen</button>
         <button type="button" data-tab="voice">Stimme</button>
+        <button type="button" data-tab="chats">Chats</button>
         <button type="button" data-tab="travel">Reise</button>
         <button type="button" data-tab="companion">Begleiter</button>
         <button type="button" data-tab="keys">Zugangsdaten</button>
@@ -140,6 +157,7 @@
   <script src="proactive_alert.js"></script>
   <script src="loading_scenes.js"></script>
   <script src="loading_screen.js"></script>
+  <script src="character.js"></script>
   <script src="popup.js"></script>
   <script src="chats.js"></script>
   <script src="settings.js"></script>

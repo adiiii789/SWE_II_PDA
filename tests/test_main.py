@@ -36,3 +36,27 @@ class MainTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LoggingTest(unittest.TestCase):
+    def test_without_console_logs_go_to_files(self):
+        import logging
+        import tempfile
+        from pathlib import Path
+        root = logging.getLogger()
+        saved_handlers, saved_level = list(root.handlers), root.level
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(main.config, "APP_DATA_DIR", Path(tmp)), \
+                mock.patch.object(main.sys, "stdout", None), mock.patch.object(main.sys, "stderr", None):
+            root.handlers = []
+            try:
+                main.configure_logging()
+                logging.getLogger("test").info("Hallo Datei")
+                print("aus print")
+                self.assertIsNotNone(main.sys.stdout)
+                for handler in root.handlers:
+                    handler.close()
+                main.sys.stdout.close()
+                self.assertIn("Hallo Datei", (Path(tmp) / "logs" / "eve.log").read_text(encoding="utf-8"))
+                self.assertIn("aus print", (Path(tmp) / "logs" / "eve-ausgabe.log").read_text(encoding="utf-8"))
+            finally:
+                root.handlers, root.level = saved_handlers, saved_level

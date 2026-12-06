@@ -45,13 +45,13 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 
-from backend.assistant.skills import travel
+from backend.assistant.skills import display, timer, travel
 from backend.assistant.skills.base import Skill
 
 log = logging.getLogger(__name__)
 
 # Hier die Fähigkeiten eintragen, z. B. [morning.SKILL, travel.SKILL, organization.SKILL]
-SKILLS: list[Skill] = [travel.SKILL]
+SKILLS: list[Skill] = [travel.SKILL, timer.SKILL, display.SKILL]
 
 
 def start_triggers(skills: list[Skill] = SKILLS) -> Callable[[], None]:

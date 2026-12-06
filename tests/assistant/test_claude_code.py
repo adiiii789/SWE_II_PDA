@@ -10,7 +10,8 @@ from typing import Any
 import anyio
 import pytest
 
-from backend.assistant.claude_code import INSTALL_HELP, LOGIN_HELP, MODELS, ClaudeCodeModel, _transcript
+from backend.assistant.claude_code import (INSTALL_HELP, LOGIN_HELP, MODELS, ClaudeCodeModel, _NoConsoleAnyio,
+                                          _transcript)
 from backend.assistant.claude_code_assistant import ClaudeCodeAssistant
 from backend.assistant.llm import ChatMessage, ToolCall
 from backend.assistant.model_picker import ModelPicker
@@ -278,3 +279,33 @@ def test_picker_switches_to_claude(tmp_path, install):
     picker.select_model("opus")   # ohne Präfix: gehört zu Claude
     assert picker.current_model() == "claude/opus"
     assert "claude/" in picker.reply("hilfe").view.data["rows"][-1][1]
+
+
+def test_cli_starts_without_console_window(monkeypatch):
+    """Windows öffnet für Claude Code sonst bei jeder Anfrage kurz ein Konsolenfenster."""
+    calls = []
+
+    class Anyio:
+        sleep = "unverändert"
+
+        async def open_process(self, command, **kwargs):
+            calls.append((command, kwargs))
+            return "prozess"
+
+    monkeypatch.setattr("subprocess.CREATE_NO_WINDOW", 0x08000000, raising=False)
+    hidden = _NoConsoleAnyio(Anyio())
+    assert anyio.run(lambda: hidden.open_process(["claude"], stdin=1)) == "prozess"
+    assert anyio.run(lambda: hidden.open_process(["claude"], creationflags=0x200)) == "prozess"
+    assert calls == [(["claude"], {"stdin": 1, "creationflags": 0x08000000}),
+                     (["claude"], {"creationflags": 0x08000200})]
+    assert hidden.sleep == "unverändert"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="nur Windows hat Konsolenfenster")
+def test_real_sdk_transport_gets_hidden_console():
+    transport = pytest.importorskip("claude_agent_sdk._internal.transport.subprocess_cli")
+    from backend.assistant.claude_code import _sdk
+    _sdk()
+    _sdk()   # zweimal: nicht doppelt einpacken
+    assert isinstance(transport.anyio, _NoConsoleAnyio)
+    assert not isinstance(transport.anyio._anyio, _NoConsoleAnyio)

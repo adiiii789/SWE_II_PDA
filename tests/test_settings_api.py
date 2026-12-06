@@ -1,4 +1,5 @@
 """api.get_settings / save_settings / reset_settings - mit Speicher im Arbeitsspeicher statt APPDATA."""
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -6,6 +7,8 @@ from unittest import mock
 from backend import api
 from backend.assistant.settings import ANSWER_KEY, AssistantSettings
 from backend.assistant.skills.travel.settings import TravelSettingsForm
+from backend.chat_history import ChatHistory, ChatStore
+from backend.chat_settings import ChatSettings
 from backend.proactive_settings import ProactiveSettings
 from backend.speech import Voice
 from backend.voice_settings import VoiceSettings
@@ -18,11 +21,35 @@ class SettingsApiTest(unittest.TestCase):
         for name, settings in (("_settings", AssistantSettings(self.store)),
                                ("_proactive_settings", ProactiveSettings(self.store)),
                                ("_voice_settings", VoiceSettings(self.store, Path(__file__).parent / "keine-stimmen", "de_DE-pavoque-low")),
-                               ("_travel_settings", TravelSettingsForm(self.store))):
+                               ("_travel_settings", TravelSettingsForm(self.store)),
+                               ("_chat_settings", ChatSettings(self.store))):
             patcher = mock.patch.object(api, name, return_value=settings)
             patcher.start()
             self.addCleanup(patcher.stop)
         self.stop_patches = mock.patch.stopall
+
+    def test_save_all_chats_setting(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        history = ChatHistory(ChatStore(Path(directory.name)), save_all=api._chat_settings().save_all)
+        with mock.patch.object(api, "_chat_history", return_value=history):
+            self.assertFalse(api.get_settings()["chat"]["values"]["save_all"])
+            history.record_exchange("Hallo", {"text": "Hi"})
+            self.assertFalse(api.chat_saved())
+            form = api.save_settings({"chat": {"save_all": True}})
+            self.assertTrue(form["chat"]["values"]["save_all"])
+            self.assertTrue(api.chat_saved())   # gilt sofort für den laufenden Chat
+            self.assertEqual(len(api.list_chats()), 1)
+            api.new_chat()
+            self.assertTrue(api.chat_saved())   # und für jeden neuen
+            self.assertFalse(api.reset_settings()["chat"]["values"]["save_all"])
+            api.new_chat()
+            self.assertFalse(api.chat_saved())
+
+    def test_record_cue_is_a_voice_setting(self):
+        self.assertTrue(api.get_settings()["voice"]["values"]["record_cue"])
+        self.assertFalse(api.save_settings({"voice": {"record_cue": False}})["voice"]["values"]["record_cue"])
+        self.assertFalse(api._record_cue_on())
 
     def test_travel_settings_are_saved_and_reset(self):
         form = api.save_settings({"travel": {"reminder": {"reminder_minutes": 20}, "general": {"home_address": "Daheim"}}})
@@ -65,7 +92,8 @@ class SettingsApiTest(unittest.TestCase):
 
     def test_voice_is_saved_and_reset(self):
         form = api.save_settings({"voice": {"voice": "de_DE-thorsten-high", "speed": "schnell"}})
-        self.assertEqual(form["voice"]["values"], {"voice": "de_DE-thorsten-high", "speed": "schnell"})
+        self.assertEqual(form["voice"]["values"], {"voice": "de_DE-thorsten-high", "speed": "schnell", "volume": 100,
+                                                   "record_cue": True})
         self.assertEqual(api.reset_settings()["voice"]["values"]["voice"], "standard")
 
     def test_invalid_voice_saves_nothing(self):

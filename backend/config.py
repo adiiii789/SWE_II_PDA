@@ -107,6 +107,10 @@ SPEECH_LANGUAGE = _ENV.get("PDA_SPEECH_LANGUAGE", "de")         # leer = Whisper
 WHISPER_MODEL = _ENV.get("PDA_WHISPER_MODEL", "small")          # tiny, base, small, medium …
 PIPER_VOICE = _ENV.get("PDA_PIPER_VOICE", "de_DE-pavoque-low")
 MAC_VOICE = _ENV.get("PDA_MAC_VOICE", "")   # leer: installierte Stimme passend zur Sprache
+# Sprach-Makro: globales Tastenkürzel, auch bei geschlossenem Popup. Erster Druck nimmt auf, zweiter schickt die
+# Frage ab; die Antwort kommt wie eine proaktive Meldung (Popup bzw. Benachrichtigung, vorgelesen). Leer = aus.
+VOICE_HOTKEY = _ENV.get("PDA_VOICE_HOTKEY", "Cmd+Alt+Space" if IS_MAC else "Ctrl+Alt+Space")
+VOICE_MAX_RECORDING_S = 60            # vergessen, nochmal zu drücken: dann nach so vielen Sekunden abschicken
 
 # Proaktive Meldungen (backend/proactive.py): EVE meldet sich von sich aus.
 # Test-Makro: globales Tastenkürzel, leer = aus. Auch über das Symbolmenü auslösbar.
@@ -159,3 +163,64 @@ COMPANION_HEIGHT_RATIO = 0.34         # Höhe als Anteil der Bildschirmhöhe (h�
 COMPANION_ASPECT = 0.7                # Breite / Höhe
 COMPANION_GAP_PX = 4                  # Abstand zum Popup
 COMPANION_POINTER_MS = 50             # so oft schaut der Begleiter nach dem Mauszeiger
+
+# --- Miku: 3D-Figur aus dem Toolbar-Projekt (backend/miku/, frontend/miku/) ---------------------------------
+# Zwei Darstellungen, umschaltbar im Popup (Intern | Extern) und unter ⚙ → Begleiter:
+#   intern: Das Popup wird zur Bühne - Raum, Figur und Board (Ansichten), der Chat liegt darüber.
+#   extern: Miku steht als Begleiter neben dem Popup (statt der GLB-Figur, Auswahl "Figur").
+# Der Viewer kommt von einem lokalen HTTP-Server (backend/miku/server.py, nur 127.0.0.1, mit Token): three.js
+# lädt Modelle per fetch, und die Stimme (POST /tts) kommt von dort.
+MIKU_ENABLED = _ENV.get("PDA_MIKU", "1") != "0"
+MIKU_DIR = FRONTEND_DIR / "miku"                     # nur dieser Ordner wird ausgeliefert
+MIKU_MODEL = MIKU_DIR / "models" / "model.glb"       # Git LFS - fehlt sie, zeigt der Viewer einen Hinweis
+MIKU_DATA_DIR = Path(_ENV.get("PDA_MIKU_DATA_DIR") or APP_DATA_DIR / "miku")   # Viewer-Einstellungen, Sprach-Cache
+MIKU_COMPANION_ID = "miku"                           # Kennung der Figur in der Auswahl des Begleiters
+# Miku-Stimme: Edge-TTS (online) + RVC (lokal) als eigener Dienst mit eigener venv (miku_tts/setup_tts.bat).
+# Eigener Prozess, weil Torch/RVC nicht neben PyQt5 laufen. Ein anderer Ordner (z. B. die schon eingerichtete
+# Stimme der Toolbar) über PDA_MIKU_TTS_DIR.
+MIKU_TTS_DIR = Path(_ENV.get("PDA_MIKU_TTS_DIR") or ROOT_DIR / "miku_tts")
+MIKU_TTS_DEVICE = _ENV.get("PDA_MIKU_TTS_DEVICE", "auto")   # "auto" (DirectML, falls eingerichtet), "cpu", "dml"
+MIKU_TTS_TIMEOUT_S = 180              # je Satz
+MIKU_TTS_READY_TIMEOUT_S = 300        # Stimmmodell laden dauert
+MIKU_TTS_RETRY_AFTER_S = 60           # nach einem Fehler (z. B. offline) so lange gleich Piper nehmen
+MIKU_TTS_CACHE_FILES = 40             # so viele zuletzt gesprochene Sätze bleiben im Cache (gleicher Satz = sofort)
+# Miku-Stimme schon beim Start von EVE laden (und einmal aufwärmen), wenn sie gewählt ist - sonst dauert die erste
+# Meldung, bis das Stimmmodell geladen ist. "0" = erst beim ersten Sprechen.
+MIKU_TTS_PRELOAD = _ENV.get("PDA_MIKU_TTS_PRELOAD", "1") != "0"
+# So viele Minuten nichts gesprochen: Miku-Stimme beenden (gibt ~600 MB RAM frei). Sie lädt wieder, sobald das Popup
+# aufgeht oder eine proaktive Meldung kommt (die wartet dann aufs Laden). "0" = immer geladen lassen.
+MIKU_TTS_IDLE_STOP_S = max(0, int(_ENV.get("PDA_MIKU_TTS_IDLE_MIN", "30") or 0)) * 60
+# Proaktive Meldungen (auch Erinnerungen, Timer): den Ton erst erzeugen, dann die Meldung zeigen - so lange höchstens
+# warten; danach erscheint sie trotzdem (die Stimme kommt dann eben etwas später).
+SPEECH_PREPARE_TIMEOUT_S = 90
+# Bühne im Popup (intern): breiter als das normale Popup, damit Board und Figur nebeneinander passen
+STAGE_HEIGHT_RATIO = 0.62
+STAGE_ASPECT = 1.5
+STAGE_MAX_WIDTH_RATIO = 0.75
+STAGE_ENLARGED_HEIGHT_RATIO = 0.9
+STAGE_ENLARGED_ASPECT = 1.65
+STAGE_ENLARGED_MAX_WIDTH_RATIO = 0.92
+STAGE_POINTER_MS = 40                 # so oft bekommt die Bühne den Mauszeiger (Blick folgt auch außerhalb)
+
+# Qt-Plugins der MultifunctionalToolbar (backend/plugins/): Ordner "scripts" der Toolbar; leer = keine Plugins.
+# Ihre Werkzeuge (ASSISTANT_TOOLS) bekommt der Assistent, die Fenster erscheinen live auf der Anzeige bzw. dem Board.
+# Gleichnamige Werkzeuge des PDA (Timer, Bilder-/GIF-Suche) treten zurück, solange es die Plugins gibt.
+PLUGINS_DIR = Path(_ENV["PDA_PLUGINS_DIR"]) if _ENV.get("PDA_PLUGINS_DIR", "").strip() else None
+# Werkzeuge von Plugins, die zurücktreten, sobald der Google-Kalender angemeldet ist (token.json in GOOGLE_DIR):
+# Der Kalender der Toolbar (lokale ICS-Datei) und Google würden sich sonst Termine streitig machen. Das Plugin
+# selbst lässt sich weiter öffnen ("zeig den Kalender"). Namen wie in ASSISTANT_TOOLS des Plugins.
+PLUGIN_TOOLS_REPLACED_BY_GOOGLE = frozenset({"calendar_list_events", "calendar_add_event"})
+# Rückfall (backend/plugins/calendar_sync.py): so oft frischt EVE die Abos des lokalen Kalenders auf (z. B. das
+# iCal-Abo von Google) und prüft, ob Google antwortet - wenn nicht, übernimmt der lokale Kalender. 0 = aus.
+CALENDAR_SYNC_INTERVAL_S = int(_ENV.get("PDA_CALENDAR_SYNC_S", "600") or 0)
+# Dateien, die nicht geladen werden: der 3D-Assistent der Toolbar ist Miku selbst (startet eigene Dienste)
+PLUGINS_EXCLUDE = frozenset(name.strip() for name in _ENV.get("PDA_PLUGINS_EXCLUDE", "3D Assistent.py").split(",")
+                            if name.strip())
+
+# Bilder- und GIF-Suche (backend/integrations/media_search.py); GIFs brauchen einen KLIPY-Key (⚙ → Zugangsdaten)
+MEDIA_TIMEOUT_S = 15
+OLLAMA_CLOUD_URL = _ENV.get("PDA_OLLAMA_CLOUD_URL", "https://ollama.com")   # Ollama-Cloud, mit OLLAMA_API_KEY
+# Claude über die API (Schlüssel ANTHROPIC_API_KEY, ⚙ → Zugangsdaten); leer = aus
+CLAUDE_API_MODELS = tuple(name.strip() for name in _ENV.get(
+    "PDA_CLAUDE_API_MODELS", "claude-opus-5-5,claude-sonnet-5-5,claude-haiku-5-5").split(",") if name.strip())
+CLAUDE_API_MAX_TOKENS = 16000

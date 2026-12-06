@@ -1,5 +1,6 @@
 // Gespeicherte Chats (backend/chat_history.py): Liste im Panel unter dem Chats-Knopf.
-// Jedes Gespräch speichert das Backend von selbst. Ein Klick auf einen Chat setzt ihn fort - der
+// Ein Gespräch ist erst temporär; das Lesezeichen in der Chatleiste speichert es (samt allem, was noch kommt)
+// oder macht es wieder temporär. Ein Klick auf einen gespeicherten Chat setzt ihn fort - der
 // Assistent bekommt das Gespräch als Verlauf -, "Neuer Chat" beginnt einen leeren, Löschen braucht
 // einen zweiten Klick. Aufgebaut wie die Design-Auswahl (popup.css), so färbt jedes Design es mit ein.
 // Nutzt aus popup.js: replyPending, messageInput, showSavedChat, showNewChat.
@@ -10,11 +11,14 @@ const Chats = (() => {
   const search = document.getElementById("chats-search");
   const status = document.getElementById("chats-status");
   const newButton = document.getElementById("chats-new");
+  const saveButton = document.getElementById("save-chat-button");
+  const note = document.getElementById("chats-note");
   const SEARCH_FROM = 6;          // Suchfeld erst ab so vielen Chats
   const CONFIRM_MS = 3000;        // so lange wartet "Löschen?" auf den zweiten Klick
   let chats = [];                 // list_chats()
   let busy = false;
   let confirmTimer = null;
+  let saved = false;              // wird der laufende Chat gespeichert? (chat_saved im Backend)
 
   function node(tag, className, text) {
     const element = document.createElement(tag);
@@ -68,7 +72,8 @@ const Chats = (() => {
     list.textContent = "";
     for (const chat of shown) list.appendChild(item(chat));
     search.hidden = chats.length < SEARCH_FROM && !query;
-    if (!chats.length) setStatus("Noch keine gespeicherten Chats. Jedes Gespräch wird von selbst gespeichert.");
+    note.hidden = saved;
+    if (!chats.length) setStatus("Noch keine gespeicherten Chats. Mit dem Lesezeichen oben speicherst du den aktuellen Chat.");
     else if (!shown.length) setStatus("Kein Chat passt zur Suche.");
     else setStatus("");
   }
@@ -153,6 +158,26 @@ const Chats = (() => {
     });
   }
 
+  // Lesezeichen: zeigt, ob der laufende Chat gespeichert wird. Gesetzt von popup.js (neuer/geöffneter Chat).
+  function setSaved(value) {
+    saved = Boolean(value);
+    saveButton.classList.toggle("active", saved);
+    saveButton.setAttribute("aria-pressed", String(saved));
+    saveButton.title = saved ? "Gespeichert - klicken, um den Chat wieder temporär zu machen"
+      : "Chat speichern - sonst ist er temporär";
+    note.hidden = saved;
+  }
+
+  async function toggleSaved() {
+    try {
+      setSaved(await set_chat_saved(!saved));
+      if (!panel.hidden) await load();
+    } catch (error) {
+      if (panel.hidden) addMessage(error.message, "error");
+      else setStatus(error.message, true);
+    }
+  }
+
   function openPanel() {
     Appearance.closePanel();
     search.value = "";
@@ -170,6 +195,8 @@ const Chats = (() => {
   button.addEventListener("click", () => { if (panel.hidden) openPanel(); else closePanel(); });
   document.getElementById("chats-close").addEventListener("click", closePanel);
   newButton.addEventListener("click", startNew);
+  saveButton.addEventListener("click", toggleSaved);
+  document.getElementById("chats-note-save").addEventListener("click", toggleSaved);
   search.addEventListener("input", render);
   // Design und Einstellungen liegen an derselben Stelle - nie zwei Panels übereinander
   for (const id of ["design-button", "settings-button"]) {
@@ -182,5 +209,6 @@ const Chats = (() => {
     if (event.key === "Escape" && !panel.hidden) closePanel();
   });
 
-  return {open: openPanel, close: closePanel};
+  chat_saved().then(setSaved).catch(() => {});
+  return {open: openPanel, close: closePanel, setSaved};
 })();

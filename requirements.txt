@@ -15,3 +15,4 @@ pywin32>=306; sys_platform == "win32"   # Windows-Stimme als Ersatz, falls Piper
 pyobjc-framework-Cocoa>=11,<13; sys_platform == "darwin"
 pyobjc-framework-AVFoundation>=11,<13; sys_platform == "darwin"
 tzdata                # Zeitzonen für zoneinfo - Windows bringt keine mit (Bahn-Fahrplan)
+ddgs>=9.16,<10        # Websuche und Bildersuche ohne API-Schlüssel (mcp_servers/web.py, backend/integrations/media_search.py)

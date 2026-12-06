@@ -56,11 +56,53 @@ class PopupWindowTest(unittest.TestCase):
     def test_show_requested_opens_at_anchor_and_takes_focus(self):
         # Proaktive Meldung: wie ein Klick aufs Tray-Icon, nur am Ankerpunkt statt am Mauszeiger.
         self.popup.anchor = lambda: QPoint(900, 700)
-        with mock.patch.object(popup_window, "bring_to_front", return_value=True) as front:
+        with mock.patch.object(popup_window, "bring_to_front", return_value=True) as front, \
+                mock.patch.object(popup_window, "fullscreen_screen_name", return_value=None):
             self.popup.show_requested.emit()
         self.assertTrue(self.popup.isVisible())
         self.assertEqual(self.popup._animation.endValue(), popup_geometry(QPoint(900, 700), self.popup._screen().availableGeometry(), self.popup.width(), self.popup.height(), sys.platform == "darwin"))
         front.assert_called_once_with(int(self.popup.winId()))
+
+    def test_over_fullscreen_app_opens_on_top_without_focus(self):
+        # Spiel im Vollbild auf dem Bildschirm des Symbols: anderer Bildschirm (falls da), ganz oben, kein Fokus
+        anchor = QGuiApplication.primaryScreen().availableGeometry().bottomRight()
+        self.popup.anchor = lambda: anchor
+        busy = QGuiApplication.primaryScreen().name()
+        with mock.patch.object(popup_window, "bring_to_front") as front, \
+                mock.patch.object(popup_window, "fullscreen_screen_name", return_value=busy), \
+                mock.patch.object(popup_window, "set_topmost", return_value=True) as topmost:
+            self.popup.show_requested.emit()
+            self.assertTrue(self.popup.isVisible())
+            front.assert_not_called()
+            topmost.assert_called_once_with(int(self.popup.winId()), True)
+            others = [screen for screen in QGuiApplication.screens() if screen.name() != busy]
+            target = QGuiApplication.screenAt(self.popup._animation.endValue().center())
+            if others:
+                self.assertNotEqual(target.name(), busy)
+            self.popup.hide()
+            topmost.assert_called_with(int(self.popup.winId()), False)
+
+    def test_tray_click_puts_popup_on_top_until_hidden(self):
+        # Auch beim Öffnen über das Symbol ganz oben - sonst liegt es unter einem Spiel im Vollbild
+        with mock.patch.object(popup_window, "set_topmost", return_value=True) as topmost:
+            self.popup.toggle_at_anchor()
+            topmost.assert_called_once_with(int(self.popup.winId()), True)
+            self.popup.toggle_at_anchor()
+            topmost.assert_called_with(int(self.popup.winId()), False)
+        self.assertFalse(self.popup.isVisible())
+
+    def test_screen_beside_fullscreen(self):
+        first, second = mock.Mock(), mock.Mock()
+        first.name.return_value, second.name.return_value = "A", "B"
+        self.assertIs(popup_window.screen_beside_fullscreen("B", first, [first, second]), first)   # Spiel woanders
+        self.assertIs(popup_window.screen_beside_fullscreen("A", first, [first, second]), second)
+        self.assertIsNone(popup_window.screen_beside_fullscreen("A", first, [first]))
+
+    def test_opened_signal_on_show(self):
+        opened = mock.Mock()
+        self.popup.opened.connect(opened)
+        self.popup.show_at_cursor()
+        opened.assert_called_once()   # z. B. Miku-Stimme nach Leerlauf wieder laden
 
     def test_show_requested_leaves_open_popup_alone(self):
         self.popup.show_at_cursor()

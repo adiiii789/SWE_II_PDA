@@ -30,5 +30,26 @@ class BringToFrontTest(unittest.TestCase):
             self.assertFalse(foreground.bring_to_front(1))   # kein gültiges Fenster
 
 
+class FullscreenTest(unittest.TestCase):
+    def test_other_platforms(self):
+        with mock.patch.object(foreground.sys, "platform", "linux"):
+            self.assertIsNone(foreground.fullscreen_screen_name())
+            self.assertFalse(foreground.set_topmost(1, True))
+
+    @unittest.skipUnless(sys.platform == "win32", "nur unter Windows")
+    def test_own_window_is_not_a_fullscreen_app(self):
+        qt_app()
+        window = QWidget()
+        window.showFullScreen()
+        self.addCleanup(window.close)
+        foreground.bring_to_front(int(window.winId()))
+        self.assertTrue(wait_until(window.isActiveWindow))
+        self.assertIsNone(foreground.fullscreen_screen_name())   # eigene Fenster zählen nicht
+        self.assertTrue(foreground.set_topmost(int(window.winId()), True))
+        self.assertTrue(foreground.set_topmost(int(window.winId()), False))
+        result = foreground.fullscreen_screen_name()
+        self.assertTrue(result is None or result.startswith("\\\\"))
+
+
 if __name__ == "__main__":
     unittest.main()

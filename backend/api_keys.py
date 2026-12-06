@@ -50,6 +50,12 @@ class Key:
 KEYS: tuple[Key, ...] = (
     Key("GEMINI_API_KEY", "Gemini API-Schlüssel", "Sprachmodell",
         "Google AI Studio → API-Schlüssel (https://aistudio.google.com/api-keys)", "gemini-api-key.txt"),
+    Key("ANTHROPIC_API_KEY", "Claude API-Schlüssel", "Sprachmodell",
+        "Optional: Claude über die API (https://platform.claude.com) - sonst übers Claude-Abo"),
+    Key("OLLAMA_API_KEY", "Ollama-Cloud API-Schlüssel", "Sprachmodell",
+        "Optional: große Modelle auf ollama.com (https://ollama.com/settings/keys)"),
+    Key("PDA_KLIPY_KEY", "KLIPY (GIF-Suche)", "Bilder und GIFs",
+        "Für die GIF-Suche, kostenlos (https://partner.klipy.com → API Keys); die Bildersuche braucht keinen"),
     Key("PDA_ORS_KEY", "openrouteservice", "Reise-Assistent",
         "Pflicht für Adressen und Routen (https://openrouteservice.org/dev/#/signup)"),
     Key("PDA_DB_CLIENT_ID", "DB API Marketplace: Client-ID", "Reise-Assistent",

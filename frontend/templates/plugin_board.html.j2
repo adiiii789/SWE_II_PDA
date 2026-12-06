@@ -1,0 +1,30 @@
+{#- Ein Qt-Plugin der Toolbar live auf der Anzeige (backend/plugins/runtime.py).
+    Daten: title, url (frontend/miku/board/plugin.html vom Miku-Server, mit Stream-Kennung und Token)
+    plugin.html zeigt laufend Bilder des echten Plugin-Fensters und schickt Maus und Rad zurück. Diese Seite reicht
+    seine Meldungen ({source: "eve-view"}, z. B. "plugin_closed") an das Popup bzw. die Bühne weiter. -#}
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <style>
+{% include "theme.css" %}
+    html, body { margin: 0; height: 100%; overflow: hidden; background: var(--surface); }
+    iframe { display: block; width: 100%; height: 100%; border: 0; }
+  </style>
+</head>
+<body>
+  <iframe src="{{ url }}" title="{{ title }}"></iframe>
+  <script>
+{% include "view_size.js" %}
+EveViewSize.report({min: 320, ideal: 600, max: 0});
+(function () {
+  var frame = document.querySelector("iframe");
+  window.addEventListener("message", function (event) {
+    if (event.source === frame.contentWindow && event.data && event.data.source === "eve-view") {
+      window.parent.postMessage(event.data, "*");
+    }
+  });
+})();
+  </script>
+</body>
+</html>

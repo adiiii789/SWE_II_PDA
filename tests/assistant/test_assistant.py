@@ -69,7 +69,7 @@ class CreateAssistantTest(unittest.TestCase):
         self.assertIsInstance(assistant, GeminiAssistant)
         self.assertIsInstance(assistant, ModelSelection)
         providers = assistant.tools._providers
-        self.assertEqual([p.name for p in providers if isinstance(p, MCPToolProvider)], ["pda"])   # "demo" ist abgeschaltet
+        self.assertEqual([p.name for p in providers if isinstance(p, MCPToolProvider)], ["pda", "web"])   # "demo" ist abgeschaltet
         self.assertIn(travel.SKILL.tools, providers)   # Werkzeuge der Fähigkeiten kommen dazu
 
     def test_unknown_backend_raises(self):

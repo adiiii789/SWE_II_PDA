@@ -10,12 +10,12 @@ from PyQt5.QtWidgets import QSystemTrayIcon
 from tests.qt_helpers import qt_app, wait_until
 
 from backend import api, config
-from backend.desktop.application import (Application, ProactiveTrigger, create_popup, forward_proactive_notices,
-                                         forward_speech_stop, open_when_page_loaded)
+from backend.desktop.application import (Application, ProactiveTrigger, VoiceShortcut, create_popup,
+                                         forward_proactive_notices, forward_speech_stop, open_when_page_loaded)
 from backend.desktop.popup_window import PopupWindow, popup_geometry
 from backend.desktop.tray_icon import TrayIcon
 from backend.desktop.web_view import WebView
-from backend.events import PROACTIVE_NOTICE, STOP_SPEAKING, EventBus, events
+from backend.events import PROACTIVE_NOTICE, STOP_SPEAKING, VOICE_INPUT, EventBus, events
 
 
 def settle(seconds: float = 0.3) -> None:
@@ -36,7 +36,7 @@ class CreatePopupTest(unittest.TestCase):
         self.assertIsInstance(popup.content, WebView)
         script = popup.content.page().scripts().findScript("python-bridge").sourceCode()
         self.assertTrue(callable(api.chat))
-        self.assertIn('["cancel_recording", "chat", "companion_models", "complete_task_from_view", "delete_chat", "enlarge_popup", "get_settings", "list_chats", "list_models", "loading_status", "new_chat", "open_attachment", "open_chat", "open_link", "preview_voice", "proactive_message", "read_aloud", "refresh_view", "render_view", "reset_settings", "save_attachment", "save_settings", "select_model", "set_read_aloud", "speak", "speech_support", "start_recording", "start_view", "stop_recording", "stop_speaking"]', script)
+        self.assertIn('["cancel_recording", "character", "chat", "chat_saved", "companion_models", "complete_task_from_view", "copy_media", "delete_chat", "enlarge_popup", "get_settings", "list_chats", "list_models", "loading_status", "new_chat", "open_attachment", "open_chat", "open_link", "preview_voice", "proactive_message", "read_aloud", "refresh_view", "render_view", "reset_settings", "save_attachment", "save_settings", "select_figure", "select_model", "set_avatar", "set_character", "set_character_mode", "set_chat_saved", "set_figure_voice", "set_read_aloud", "set_think_mode", "speak", "speech_support", "start_recording", "start_view", "stop_recording", "stop_speaking", "think_mode"]', script)
         expected = QUrl.fromLocalFile(str(config.POPUP_PAGE))
         self.assertTrue(wait_until(lambda: popup.content.url() == expected))
 
@@ -80,6 +80,9 @@ class ApplicationTest(unittest.TestCase):
         # Wie im Betrieb: Meldung aus einem fremden Thread, das Programm hat keinen Fokus, vorher war
         # das Popup schon einmal offen. Ohne Fokusübernahme ginge das Qt.Popup sofort wieder zu.
         popup = self.application.popup
+        no_fullscreen = mock.patch("backend.desktop.popup_window.fullscreen_screen_name", return_value=None)
+        no_fullscreen.start()   # sonst entscheidet ein gerade laufendes Vollbild-Spiel über den Weg
+        self.addCleanup(no_fullscreen.stop)
         self.assertEqual(popup.anchor, self.application.tray.anchor)   # Mitte des Tray-Icons, wie ein Klick
         used = []
         popup.anchor = lambda: used.append(self.application.tray.anchor()) or used[-1]
@@ -235,6 +238,66 @@ class ProactiveTriggerTest(unittest.TestCase):
             trigger.fire()
             self.assertTrue(wait_until(lambda: not trigger._busy.locked()))
         self.assertTrue(trigger.fire())
+
+
+class VoiceShortcutTest(unittest.TestCase):
+    def shortcut(self, stop=lambda: "Wie wird das Wetter?", answer=None, start=lambda: None, max_recording_s=60):
+        self.answered, self.hints, self.states = [], [], []
+        bus = EventBus()
+        bus.subscribe(lambda name, payload: self.states.append(payload) if name == VOICE_INPUT else None)
+        return VoiceShortcut(start, stop, answer or self.answered.append, bus, self.hints.append, "Ctrl+Alt+Space",
+                             max_recording_s)
+
+    def test_first_press_records_second_sends_question(self):
+        release = threading.Event()
+
+        def answer(question):
+            self.answered.append(question)
+            release.wait(5)
+
+        voice = self.shortcut(answer=answer)
+        voice.press()
+        self.assertEqual(voice.state, "recording")
+        self.assertIn("Ctrl+Alt+Space", self.hints[0])
+        voice.press()
+        self.assertTrue(wait_until(lambda: voice.state == "thinking"))
+        voice.press()   # antwortet noch: ignorieren
+        self.assertEqual(self.answered, ["Wie wird das Wetter?"])
+        release.set()
+        self.assertTrue(wait_until(lambda: voice.state == "idle"))
+        self.assertEqual([state["state"] for state in self.states],
+                         ["recording", "transcribing", "thinking", "idle"])
+
+    def test_nothing_understood_is_reported(self):
+        voice = self.shortcut(stop=lambda: "  ")
+        voice.press()
+        voice.press()
+        self.assertTrue(wait_until(lambda: voice.state == "idle"))
+        self.assertEqual(self.answered, [])
+        self.assertEqual(self.states[-1], {"state": "idle", "error": "Ich habe nichts verstanden."})
+        self.assertEqual(self.hints[-1], "Ich habe nichts verstanden.")
+
+    def test_microphone_error_keeps_shortcut_usable(self):
+        def start():
+            raise RuntimeError("Kein Mikrofon gefunden")
+
+        voice = self.shortcut(start=start)
+        with self.assertLogs("backend.desktop.application", "WARNING"):
+            voice.press()
+        self.assertEqual(voice.state, "idle")
+        self.assertEqual(self.hints, ["Kein Mikrofon gefunden"])
+
+    def test_no_listening_hint_when_a_cue_sounds(self):
+        voice = self.shortcut()
+        voice._listening_hint = lambda: False
+        voice.press()
+        self.assertEqual((voice.state, self.hints), ("recording", []))
+
+    def test_recording_stops_by_itself(self):
+        voice = self.shortcut(max_recording_s=0.05)
+        voice.press()
+        self.assertTrue(wait_until(lambda: self.answered == ["Wie wird das Wetter?"]))
+        self.assertTrue(wait_until(lambda: voice.state == "idle"))
 
 
 if __name__ == "__main__":

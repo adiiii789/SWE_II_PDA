@@ -14,6 +14,7 @@ from backend import config
 from backend.assistant import AssistantReply
 from backend.attachments import AttachmentStore
 from backend.events import ASSISTANT_MESSAGE, EventBus, events
+from backend.miku.actions import strip_actions
 from backend.rendering import ViewRenderer
 
 
@@ -33,7 +34,12 @@ def present(reply: AssistantReply, store: AttachmentStore | None = None) -> dict
     html = renderer().render(reply.view) if reply.view else None
     store = store or attachment_store()
     attachments = [entry for entry in map(store.register, reply.attachments) if entry]
-    message = {"text": reply.text, "html": html, "attachments": attachments}
+    # [aktionen] für die 3D-Figur (backend/miku/actions.py) gehören nicht in Chat, Verlauf und Vorlesen:
+    # "text" ohne sie, "performance" mit ihnen - die Figur führt sie aus (frontend/character.js).
+    text = strip_actions(reply.text)
+    message = {"text": text, "html": html, "attachments": attachments}
+    if text != reply.text:
+        message["performance"] = reply.text
     if html and reply.view_button:
         message["view_button"] = reply.view_button
     return message

@@ -11,8 +11,11 @@ const speakButton = document.getElementById("speak-button");
 const chatPanel = document.getElementById("chat-panel");
 const splitter = document.getElementById("splitter");
 const chatMaxButton = document.getElementById("chat-max-button");
+const historyButton = document.getElementById("history-button");
 const enlargeButton = document.getElementById("enlarge-button");
 const scrollDownButton = document.getElementById("scroll-down-button");
+const thinkButton = document.getElementById("think-button");
+let thinkMode = false;      // Denkmodus (💭): gründlicher, aber langsamer - Präferenz im Backend
 const chatScroll = document.getElementById("chat-scroll");
 
 // Sprache (backend/speech.py): was verfügbar ist, kommt von speech_support().
@@ -20,6 +23,8 @@ let speech = {input: false, output: false};
 let readAloud = true;       // Antworten vorlesen? (Präferenz im Backend, Lautsprecher-Knopf in der Chatleiste)
 let recordState = "idle";   // "idle" | "recording" | "transcribing"
 let replyPending = false;   // Bridge-Aufrufe laufen nacheinander - während chat() keine Aufnahme starten
+// Sprach-Makro (backend/desktop/application.py, VoiceShortcut): "idle" | "recording" | "transcribing" | "thinking"
+let voiceShortcut = "idle";
 
 // Layout: Chat über die ganze Höhe (ohne Ansicht) und vergrößertes Fenster (backend/desktop/popup_window.py)
 let chatMaximized = false;
@@ -64,7 +69,9 @@ function showView(html, {refreshed = false, briefing = false} = {}) {
   viewHtml = html;
   viewVersion++;
   viewShownAt = Date.now();
-  viewFrame.srcdoc = withViewState(Appearance.themedHtml(html));
+  const themed = withViewState(Appearance.themedHtml(html));
+  viewFrame.srcdoc = themed;
+  Character.showView(themed);   // intern: dieselbe Ansicht aufs Board der Bühne (character.js)
 }
 
 // Abgehakte Aufgaben bleiben abgehakt, wenn die Ansicht neu gezeichnet wird (Design-Wechsel),
@@ -104,9 +111,40 @@ async function refreshView() {
 
 // Klicks in der Ansicht (frontend/templates/dashboard.html.j2): Das iframe ist abgeschottet und
 // meldet sie per postMessage. Nur Nachrichten aus dem eigenen iframe und nur diese Aktionen.
-async function onViewMessage(event) {
+function onViewMessage(event) {
   const message = event.data;
   if (event.source !== viewFrame.contentWindow || !message || message.source !== "eve-view") return;
+  handleViewMessage(message, reply => { if (event.source) event.source.postMessage(reply, "*"); });
+}
+
+// Nachricht einer Ansicht - aus dem iframe der Anzeige oder vom Board der Bühne (character.js).
+// respond(daten): Antwort an genau diese Ansicht.
+async function handleViewMessage(message, respond) {
+  if (!message || message.source !== "eve-view") return;
+  if (message.action === "board_input" && typeof message.text === "string") {
+    // show_on_board: angetippt/eingegeben (frontend/templates/board_input.js) -> Chat-Nachricht an die KI
+    const options = Character.info();
+    if (!replyPending && message.text.trim() && !(options && options.board_input === false)) {
+      submitText(message.text.slice(0, 2000));
+    }
+    return;
+  }
+  if (message.action === "plugin_closed") {   // ✕ am Plugin auf der Anzeige (frontend/miku/board/plugin.html)
+    start_view().then(html => showView(html)).catch(() => {});
+    return;
+  }
+  if (message.action === "copy_media" && typeof message.id === "string") {
+    // Bilder-/GIF-Suche (frontend/templates/media_grid.html.j2): Original in die Zwischenablage
+    let ok = true, text = "";
+    try {
+      text = await copy_media(message.id);
+    } catch (error) {
+      ok = false;
+      text = error.message;
+    }
+    respond({source: "eve-host", request: message.request, ok, message: text});
+    return;
+  }
   if (message.action === "ui_state") {
     const tab = Number(message.tab);
     const side = Number(message.side || 0);
@@ -134,7 +172,7 @@ async function onViewMessage(event) {
       ok = false;
       addMessage(`Aufgabe nicht geändert: ${error.message}`, "error");
     }
-    if (event.source) event.source.postMessage({source: "eve-host", request: message.request, ok}, "*");
+    respond({source: "eve-host", request: message.request, ok});
   } else if (message.action === "open_mail" && /^\d{1,10}$/.test(String(message.uid)) && !replyPending) {
     submitText(`Zeig mir die E-Mail mit der UID ${message.uid}.`);
   }
@@ -145,9 +183,10 @@ function updateAgentState() {
   if (recordState === "recording") Avatar.setState("listening");
   else if (recordState === "transcribing") Avatar.setState("transcribing");
   else if (speaking) Avatar.setState("speaking");
-  else if (replyPending) Avatar.setState("thinking");
+  else if (replyPending || voiceShortcut === "thinking") Avatar.setState("thinking");
   else Avatar.setState("idle");
   tellCompanion("state", {state: Avatar.state});
+  Character.state(Avatar.state);   // Mimik der Figur auf der Bühne
 }
 
 // 3D-Begleiter neben dem Popup (frontend/companion.js): Zustand und Gesten gehen sofort über den
@@ -185,19 +224,26 @@ async function currentCompanionModel() {
   return stored === "builtin" || models.some(model => model.id === stored) ? stored : start;
 }
 
+// Figur an den Begleiter: Miku (figure "miku") lädt Python als eigenen Viewer (companion_window.py), alle
+// anderen zeigt frontend/companion.js
+function companionModelMessage(model) {
+  if (model && model.figure) return {figure: model.figure};
+  return model ? {url: model.url, options: model.options, figure: ""} : {url: "", figure: ""};
+}
+
 async function sendCompanionModel() {
-  const {models} = await loadCompanionModels();
-  const model = models.find(item => item.id === (storedCompanionModel() || null));
-  if (model) tellCompanion("model", {url: model.url, options: model.options});
-  else if (storedCompanionModel() === "builtin") tellCompanion("model", {url: ""});
+  const {models, start} = await loadCompanionModels();
+  const model = models.find(item => item.id === (storedCompanionModel() || start));
+  if (model) tellCompanion("model", companionModelMessage(model));
+  else if (storedCompanionModel() === "builtin") tellCompanion("model", {url: "", figure: ""});
   // sonst: nichts schicken - der Begleiter zeigt schon das Startmodell
 }
 
 async function chooseCompanionModel(id) {
   try { localStorage.setItem(COMPANION_MODEL_KEY, id); } catch (error) { /* nur für diese Sitzung */ }
   const {models} = await loadCompanionModels();
-  const model = models.find(item => item.id === id);
-  tellCompanion("model", model ? {url: model.url, options: model.options} : {url: ""});
+  tellCompanion("model", companionModelMessage(models.find(item => item.id === id)));
+  await Character.figureChanged(id);
 }
 
 // Der Begleiter ist (neu) geladen: alles schicken, was er wissen muss
@@ -352,8 +398,16 @@ function createReply(reply) {
 // Antwort des Assistenten anzeigen: {"text", "html", "attachments"} - aus chat() oder als Push vom Backend.
 // Proaktive Meldungen (backend/proactive.py) haben zusätzlich "proactive": true und "title".
 function showReply(reply) {
+  if (reply.question) {   // Antwort auf eine Frage übers Sprach-Makro: die Frage gehört davor
+    if (reply.new_chat) {
+      clearChat();
+      Chats.setSaved(false);
+    }
+    addMessage(reply.question, "user");
+  }
   const message = createReply(reply);
   tellCompanion(reply.proactive ? "proactive" : "reply");
+  Character.gesture(reply.proactive ? "proactive" : "reply");
   if (reply.proactive) Avatar.flash();
   appendToChat(message);   // erst komplett aufbauen, dann einblenden - so stimmt die Scrollposition
   if (reply.html && (reply.view_button || !reply.proactive || !briefingActive)) {
@@ -394,6 +448,7 @@ function clearChat() {
 // Neuer Chat: leerer Verlauf mit Begrüßung, oben wieder die Startansicht
 function showNewChat() {
   clearChat();
+  Chats.setSaved(false);   // neue Chats sind temporär
   addMessage(GREETING, "assistant");
   start_view().then(html => showView(html)).catch(() => {});
 }
@@ -402,6 +457,7 @@ function showNewChat() {
 // Begleiter-Gesten; Antworten mit eigener Ansicht behalten ihren "Anzeigen"-Knopf.
 function showSavedChat(saved) {
   clearChat();
+  Chats.setSaved(saved.saved !== false);
   for (const message of saved.messages) {
     chatHistory.appendChild(message.role === "user" ? createMessage(message.text, "user") : createReply(message));
   }
@@ -465,7 +521,7 @@ async function submitText(text) {
     return;
   }
   // Verlauf ganz zugezogen: wieder aufmachen, sonst sieht man die Antwort nicht
-  if (document.body.classList.contains("history-closed")) resetSplit();
+  if (historyHidden()) resetSplit();
   addMessage(text, "user");
   const pending = createPending();
   appendToChat(pending, true);
@@ -473,10 +529,16 @@ async function submitText(text) {
   updateRecordButton();
   try {
     const reply = await chat(text);
-    if (reply.new_chat) clearChat();   // "neu": neuer gespeicherter Chat (backend/chat_history.py)
+    if (reply.new_chat) {   // "neu": neuer, temporärer Chat (backend/chat_history.py)
+      clearChat();
+      Chats.setSaved(false);
+    }
     showReply(reply);
     if (/^modell(?:e$|\s)/i.test(text)) await loadModels();
-    if (readAloud && speech.output && reply.text) await speak(reply.text);   // kehrt sofort zurück
+    // Vorlesen: Miku (Bühne oder Begleiter) spricht selbst samt [aktionen], sonst Python - kehrt sofort zurück
+    if (readAloud && reply.text && !Character.say(reply.performance || reply.text) && speech.output) {
+      await speak(reply.text);
+    }
   } catch (error) {
     addMessage(error.message, "error");
   } finally {
@@ -498,7 +560,8 @@ async function sendMessage(event) {
 
 function updateRecordButton() {
   recordButton.classList.toggle("recording", recordState === "recording");
-  recordButton.disabled = recordState === "transcribing" || (replyPending && recordState === "idle");
+  recordButton.disabled = recordState === "transcribing" || voiceShortcut !== "idle"
+    || (replyPending && recordState === "idle");
   recordButton.textContent = {idle: "🎤", recording: "⏹", transcribing: "…"}[recordState];
   recordButton.title = {
     idle: "Spracheingabe starten",
@@ -515,6 +578,7 @@ function setRecordState(state) {
 
 // Erster Klick: Aufnahme starten. Zweiter Klick: Aufnahme beenden, erkennen und senden.
 async function toggleRecording() {
+  if (voiceShortcut !== "idle") return;   // das Sprach-Makro nimmt gerade auf
   if (recordState === "idle") {
     setRecordState("recording");
     try {
@@ -537,10 +601,18 @@ async function toggleRecording() {
   }
 }
 
+// Sprach-Makro: Aufnahme und Antwort laufen im Backend - hier nur Knopf und Avatar nachführen.
+function onVoiceShortcut(payload) {
+  voiceShortcut = (payload && payload.state) || "idle";
+  recordState = ["recording", "transcribing"].includes(voiceShortcut) ? voiceShortcut : "idle";
+  updateRecordButton();
+  if (payload && payload.error) addMessage(payload.error, "error");
+}
+
 // Escape: Aufnahme verwerfen und Vorlesen abbrechen.
 async function onKeyDown(event) {
   if (event.key !== "Escape") return;
-  if (recordState === "recording") {
+  if (recordState === "recording" && voiceShortcut === "idle") {   // das Sprach-Makro beendet nur sein Kürzel
     setRecordState("idle");
     try {
       await cancel_recording();
@@ -553,7 +625,7 @@ async function onKeyDown(event) {
 
 // Lautsprecher-Knopf: zeigt, ob vorgelesen wird (an/aus); während des Vorlesens wird er zum Stopp-Knopf.
 function updateSpeakButton() {
-  speakButton.hidden = !speech.output;
+  speakButton.hidden = !speech.output && !Character.hasVoice();
   speakButton.classList.toggle("speaking", speaking);
   speakButton.classList.toggle("muted", !readAloud && !speaking);
   speakButton.setAttribute("aria-pressed", String(readAloud));
@@ -571,6 +643,7 @@ function setSpeaking(value) {
 // Sofort über den EventBus (auch während chat() den Bridge-Thread belegt), dazu über die Bridge,
 // falls die Seite ohne Application läuft - doppelt anhalten schadet nicht.
 function stopSpeaking() {
+  Character.stop();
   if (window.notifyPython) notifyPython("stop_speaking", null);
   stop_speaking().catch(() => {});
 }
@@ -608,12 +681,41 @@ async function loadSpeechSupport() {
   updateSpeakButton();
 }
 
+// Denkmodus (💭): Ein/Aus bleibt gespeichert (api.set_think_mode) und gilt ab der nächsten Nachricht.
+function updateThinkButton() {
+  thinkButton.classList.toggle("active", thinkMode);
+  thinkButton.setAttribute("aria-pressed", String(thinkMode));
+  thinkButton.title = thinkMode ? "Denkmodus an: gründlicher, aber langsamer (Klick = aus)"
+    : "Denkmodus aus: schnelle Antworten (Klick = an)";
+}
+
+async function loadThinkMode() {
+  try {
+    thinkMode = await think_mode();
+    thinkButton.hidden = modelSelect.hidden;
+  } catch (error) {
+    thinkButton.hidden = true;
+  }
+  updateThinkButton();
+}
+
+async function toggleThinkMode() {
+  try {
+    thinkMode = await set_think_mode(!thinkMode);
+  } catch (error) {
+    addMessage(`Denkmodus nicht umgeschaltet: ${error.message}`, "error");
+  }
+  updateThinkButton();
+}
+
 // Sprachmodelle in die Auswahl laden, getrennt nach lokal, Gemini und Claude-Abo.
-const isClaude = model => (model.id ?? "").startsWith("claude/");
+const provider = model => (model.id ?? "").split("/")[0];
 const MODEL_GROUPS = [
-  {label: "Lokal (Ollama)", matches: model => !model.cloud},
-  {label: "Cloud (Gemini)", matches: model => Boolean(model.cloud) && !isClaude(model)},
-  {label: "Claude (Abo)", matches: isClaude},
+  {label: "Lokal (Ollama)", matches: model => provider(model) === "ollama" || (!model.id && !model.cloud)},
+  {label: "Ollama-Cloud", matches: model => provider(model) === "ollama-cloud"},
+  {label: "Cloud (Gemini)", matches: model => provider(model) === "gemini"},
+  {label: "Claude (Abo)", matches: model => provider(model) === "claude"},
+  {label: "Claude (API)", matches: model => provider(model) === "claude-api"},
 ];
 let renderedModels = "";
 
@@ -638,7 +740,7 @@ async function loadModels() {
       modelSelect.appendChild(group);
     }
     if (current && !Array.from(modelSelect.options).some(option => option.value === current)) {
-      const unavailable = new Option(`${current.replace(/^ollama\//, "") || "Ollama"} (nicht verfügbar)`, current);
+      const unavailable = new Option(`${current.replace(/^[a-z-]+\//, "") || "Modell"} (nicht verfügbar)`, current);
       unavailable.disabled = true;
       modelSelect.prepend(unavailable);
       modelSelect.value = current;
@@ -659,8 +761,14 @@ function onChatClick(event) {
 }
 
 function onBriefingLink(event) {
-  if (!briefingActive || event.source !== viewFrame.contentWindow || !event.data) return;
-  const {type, url} = event.data;
+  if (event.source !== viewFrame.contentWindow || !event.data) return;
+  handleBriefingLink(event.data);
+}
+
+// Links aus dem Morning-Briefing (Spotify, Wetterquelle) - aus der Anzeige oder vom Board der Bühne
+function handleBriefingLink(data) {
+  if (!briefingActive || !data) return;
+  const {type, url} = data;
   if (typeof url !== "string") return;
   const spotify = type === "eve:spotify-track" && /^https:\/\/open\.spotify\.com\/track\/[a-z0-9]{22}$/i.test(url);
   const weather = type === "eve:weather-source" && url === "https://open-meteo.com/";
@@ -712,9 +820,48 @@ function applyAutoSplit() {
 function resetSplit() {
   manualSplit = false;
   chatPanel.style.minHeight = "";
-  document.body.classList.remove("history-closed");   // wieder die Mindesthöhe aus popup.css
+  document.body.classList.remove("history-closed", "history-hidden");   // wieder die Mindesthöhe aus popup.css
   if (viewSize) applyAutoSplit();
   else setSplit(null);
+  updateLayoutButtons();
+  Character.positionChat();   // Bühne: Chat-Karte wieder in voller Höhe
+}
+
+// Verlauf zu? Per Knopf oder weil die Ansicht bis an die Eingabe gezogen wurde (das geht nur ohne Bühne)
+function historyHidden() {
+  const classes = document.body.classList;
+  return classes.contains("history-hidden") || (classes.contains("history-closed") && !classes.contains("stage-mode"));
+}
+
+// Knopf "Verlauf ausblenden": nur die Eingabe bleibt, die Ansicht bekommt den Platz. Auf der Bühne verschwindet
+// die Chat-Karte samt Hintergrund, die Figur ist frei zu sehen (character.js, positionChat).
+// Eine neue Nachricht blendet ihn wieder ein - sonst sähe man die Antwort nicht.
+function toggleHistory() {
+  if (historyHidden()) {
+    resetSplit();
+    return;
+  }
+  if (chatMaximized) toggleChatMaximized();
+  document.body.classList.add("history-hidden");
+  if (!document.body.classList.contains("stage-mode")) {
+    chatPanel.style.minHeight = `${chatFixedPx()}px`;
+    const space = splitSpace();
+    if (space > 0) {
+      manualSplit = true;
+      setSplit(Math.max(0, space - chatFixedPx()) / space);
+      document.body.classList.add("history-closed");
+    }
+  }
+  updateLayoutButtons();
+  Character.positionChat();
+}
+
+// Darstellung gewechselt (character.js): Ein ausgeblendeter Verlauf bleibt ausgeblendet, aber auf die Art der
+// neuen Darstellung - ohne Bühne bekommt die Ansicht den Platz, sonst bliebe eine leere Lücke über der Eingabe.
+function keepHistoryHidden() {
+  if (!document.body.classList.contains("history-hidden")) return;
+  resetSplit();
+  toggleHistory();
 }
 
 function onSplitterDown(event) {
@@ -734,6 +881,7 @@ function onSplitterMove(event) {
   manualSplit = true;
   setSplit(Math.max(limits.min, Math.min(wanted, limits.max)) / space);
   document.body.classList.toggle("history-closed", wanted >= limits.max);
+  updateLayoutButtons();
 }
 
 function onSplitterUp() {
@@ -746,6 +894,11 @@ function updateLayoutButtons() {
   chatMaxButton.classList.toggle("active", chatMaximized);
   chatMaxButton.textContent = chatMaximized ? "⇕ Ansicht zeigen" : "⇕ Chat groß";
   chatMaxButton.title = chatMaximized ? "Ansicht wieder einblenden" : "Ansicht ausblenden, Chat über die ganze Höhe";
+  const hidden = historyHidden() && !chatMaximized;
+  historyButton.classList.toggle("active", hidden);
+  historyButton.setAttribute("aria-pressed", String(hidden));
+  historyButton.textContent = hidden ? "Verlauf zeigen" : "Verlauf";
+  historyButton.title = hidden ? "Chatverlauf wieder einblenden" : "Chatverlauf ausblenden";
   enlargeButton.classList.toggle("active", popupEnlarged);
   enlargeButton.textContent = popupEnlarged ? "⤡ Fenster klein" : "⤢ Fenster groß";
   enlargeButton.title = popupEnlarged ? "Fenster auf Normalgröße" : "Fenster vergrößern";
@@ -754,6 +907,7 @@ function updateLayoutButtons() {
 function toggleChatMaximized() {
   chatMaximized = !chatMaximized;
   updateLayoutButtons();
+  Character.positionChat();
 }
 
 async function toggleEnlarged() {
@@ -802,23 +956,32 @@ splitter.addEventListener("lostpointercapture", onSplitterUp);
 splitter.addEventListener("dblclick", resetSplit);
 window.addEventListener("resize", applyAutoSplit);   // z. B. "Fenster groß"
 chatMaxButton.addEventListener("click", toggleChatMaximized);
+historyButton.addEventListener("click", toggleHistory);
 enlargeButton.addEventListener("click", toggleEnlarged);
 document.addEventListener("keydown", onKeyDown);
 onPythonEvent("assistant_message", showReply);   // Nachrichten, die das Backend von sich aus schickt
 onPythonEvent("companion_ready", syncCompanion);  // 3D-Begleiter geladen
 onPythonEvent("tool_activity", showToolActivity);  // welches Werkzeug der Assistent gerade aufruft
 onPythonEvent("speech_output", (state) => setSpeaking(state && state.speaking));   // Vorlesen läuft/endet
+onPythonEvent("voice_input", onVoiceShortcut);   // Sprach-Makro: hört zu, erkennt, denkt nach
 document.addEventListener("appearancechange", syncCompanion);
 // Popup geht auf: der Begleiter winkt
-document.addEventListener("visibilitychange", () => { if (!document.hidden) tellCompanion("hello"); });
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) return;
+  tellCompanion("hello");
+  Character.gesture("hello");
+});
+thinkButton.addEventListener("click", toggleThinkMode);
 start_view().then(showView);
 updateLayoutButtons();
 addMessage(GREETING, "assistant");
 // Erst schreiben, wenn der Assistent bereit ist; Modellliste und Sprache setzen ihn voraus.
 messageInput.disabled = true;
+Character.init();   // Miku: Bühne (intern) oder Begleiter (extern)
 LoadingScreen.begin(async () => {
   await loadModels();
   await loadSpeechSupport();
+  await loadThinkMode();
 }).then(() => {
   messageInput.disabled = false;
   messageInput.focus();

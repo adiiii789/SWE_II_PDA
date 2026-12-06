@@ -110,6 +110,10 @@ option, optgroup { background: var(--surface); color: var(--text); }
 [data-icon=down]     { --icon: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'><path d='M12 5v14M6 13l6 6 6-6'/></svg>"); }
 [data-icon=close]    { --icon: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round'><path d='M6 6l12 12M18 6L6 18'/></svg>"); }
 [data-icon=chats]    { --icon: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'><path d='M4 5h11a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H9l-4 3v-3H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z'/><path d='M16 9h4a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-1v3l-4-3h-4a1 1 0 0 1-1-1v-1'/></svg>"); }
+[data-icon=bookmark] { --icon: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'><path d='M6 4h12v17l-6-4.5L6 21z'/></svg>"); }
+[data-icon=bookmark].active { --icon: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='black' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'><path d='M6 4h12v17l-6-4.5L6 21z'/></svg>"); }
+[data-icon=history]  { --icon: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'><rect x='4' y='4' width='16' height='16' rx='3'/><path d='M8 9h8M8 13h5M4 17h16'/></svg>"); }
+[data-icon=history].active { --icon: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'><rect x='4' y='4' width='16' height='16' rx='3'/><path d='M4 17h16M3 3l18 18'/></svg>"); }
 [data-icon=trash]    { --icon: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'><path d='M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3'/></svg>"); }
 
 /* ---- Kopfzeile ------------------------------------------------------------------------------ */
@@ -198,6 +202,8 @@ body.chat-maximized #chat-panel { flex-grow: 1 !important; }
 /* Ansicht bis an die Eingabe gezogen: Verlauf ist zu, nur die Eingabe bleibt */
 body.history-closed:not(.chat-maximized) #chat-scroll { visibility: hidden; }
 body.history-closed:not(.chat-maximized) #input-form { margin-top: 0; }
+/* Knopf "Verlauf ausblenden" (auch auf der Bühne, wo es den Splitter nicht gibt) */
+body.history-hidden:not(.chat-maximized) #chat-scroll { visibility: hidden; }
 
 /* ---- Chat ----------------------------------------------------------------------------------- */
 
@@ -544,6 +550,8 @@ body[data-agent=transcribing] #input-form::before {
 #chats-list .chat-delete:hover { color: var(--danger); }
 #chats-list .chat-delete.confirm { width: auto; padding: 0 8px; font-size: 11px; font-weight: 600; color: var(--danger); }
 #chats-list .chat-delete.confirm::before { display: none; }
+#chats-note { margin-top: 8px; font-size: 11px; color: var(--text-muted); line-height: 1.4; }
+#chats-note button { margin-left: 4px; padding: 1px 8px; font-size: 11px; }
 #chats-status { margin-top: 8px; font-size: 11px; color: var(--text-muted); line-height: 1.4; }
 #chats-status:empty { display: none; }
 #chats-status.error { color: var(--danger); }
@@ -1328,3 +1336,65 @@ html[data-theme=spezi] #send-button { border-radius: 50%; }
 html[data-theme=spezi] #record-button, html[data-theme=spezi] #speak-button { background: #F28C1E; color: #2A1208; }
 html[data-theme=spezi] .message.assistant.proactive { border-left: 5px solid #F28C1E; }
 html[data-theme=spezi] .proactive-label { color: #B8560A; }
+
+/* ---- Miku: Bühne im Fenster (Darstellung "intern", character.js) --------------------------------
+   Statt Ansicht und Splitter füllt die Bühne (Raum, Figur, Board) den Platz unter der Kopfzeile. Der Chat liegt
+   als Karte darüber, im Streifen unter dem Board - Lage und Größe setzt character.js (die Bühne meldet sie).
+   "Chat groß" zieht ihn bis an die Oberkante des Boards. */
+#stage-frame { display: none; }
+body.stage-mode #view-frame, body.stage-mode #splitter { display: none !important; }
+body.stage-mode #stage-frame {
+  display: block;
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+}
+body.stage-mode #chat-panel {
+  position: fixed;
+  z-index: 5;
+  flex: none !important;
+  min-height: 0;
+  padding: 6px 8px 8px;
+  box-sizing: border-box;
+  border-radius: var(--radius);
+  isolation: isolate;
+  box-shadow: var(--card-shadow);
+}
+/* halbdurchsichtige Fläche hinter dem Chat - der Raum scheint durch, der Text bleibt deckend */
+body.stage-mode #chat-panel::before {
+  content: "";
+  position: absolute;
+  top: 0; right: 0; bottom: 0; left: 0;
+  z-index: -1;
+  border-radius: inherit;
+  border: var(--bw) solid var(--border);
+  background: var(--surface);
+  opacity: 0.86;
+}
+body.stage-mode #input-form { margin-top: 6px; box-shadow: none; }
+body.stage-mode #chat-history { padding-right: 4px; }
+/* Der Splitter fehlt - "Verlauf zugezogen" gibt es auf der Bühne nicht */
+body.stage-mode.history-closed:not(.history-hidden) #chat-scroll { visibility: visible; }
+/* Knopf "Verlauf": Karte samt Hintergrund weg, nur die Eingabe schwebt über der Bühne (Höhe: character.js) */
+body.stage-mode.history-hidden:not(.chat-maximized) #chat-scroll { display: none; }
+body.stage-mode.history-hidden:not(.chat-maximized) #chat-panel { padding: 0; box-shadow: none; }
+body.stage-mode.history-hidden:not(.chat-maximized) #chat-panel::before { display: none; }
+body.stage-mode.history-hidden:not(.chat-maximized) #input-form { margin-top: 0; box-shadow: var(--card-shadow); }
+
+/* Umschalter Intern | Extern in der Kopfzeile */
+#character-choice { margin-right: 6px; align-self: center; }
+#character-choice button { padding: 3px 9px; font-size: 12px; box-shadow: none; }
+
+/* Denkmodus (💭) */
+[data-icon=think] { --icon: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'><path d='M7 15a4 4 0 0 1-.7-7.9A5 5 0 0 1 16 6a4 4 0 1 1 1 9z'/><circle cx='8' cy='19' r='1.4'/><circle cx='5' cy='22' r='0.8'/></svg>"); }
+#think-button.active { color: var(--accent-text); background: var(--accent); }
+
+/* Schieberegler in den Einstellungen (z. B. Lautstärke, Setting.slider) */
+.setting-slider { display: flex; align-items: center; flex: 1; min-width: 8em; max-width: 22em; }
+.setting-slider input[type=range] { flex: 1 1 auto; min-width: 0; padding: 0; border: none; box-shadow: none;
+                                    background: transparent; accent-color: var(--accent); }
+.setting-slider-value { flex: none; min-width: 52px; margin-left: 10px; text-align: right; font-variant-numeric: tabular-nums;
+                        color: var(--text-muted); }

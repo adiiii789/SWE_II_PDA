@@ -1,13 +1,15 @@
-"""Gespeicherte Chats: Jedes Gespräch im Popup landet als JSON-Datei in config.CHATS_DIR und lässt sich
-später wieder öffnen und fortsetzen (Chats-Knopf im Popup, frontend/chats.js; Funktionen in backend/api.py).
+"""Gespeicherte Chats: Ein Gespräch im Popup ist zunächst temporär - es geht bei "Neuer Chat", beim Wechsel
+in einen anderen Chat und beim Beenden verloren. Erst wenn der Nutzer es speichert (Lesezeichen-Knopf im
+Popup, api.set_chat_saved), landet es als JSON-Datei in config.CHATS_DIR, wird ab dann bei jeder Nachricht
+aktualisiert und lässt sich später wieder öffnen und fortsetzen (Chats-Knopf, frontend/chats.js).
 
 Gespeichert wird, was im Chat zu sehen war: Nachrichten des Nutzers, Antworten (Text; bei Antworten mit
 "Anzeigen"-Knopf auch die Ansicht, z. B. Reiseplan oder Morning-Briefing) und proaktive Meldungen.
 Werkzeugaufrufe und ihre Ergebnisse nicht - beim Fortsetzen bekommt das Sprachmodell das Gespräch als
 reinen Text (ConversationMemory.restore_conversation, backend/assistant/base.py).
 
-Ein Chat wird erst gespeichert, wenn der Nutzer darin etwas geschrieben hat; nur proaktive Meldungen
-ergeben keinen eigenen Eintrag. Es bleiben höchstens max_chats Chats, die ältesten fallen weg.
+Ein gespeicherter Chat landet erst in der Datei, wenn der Nutzer darin etwas geschrieben hat; nur proaktive
+Meldungen ergeben keinen eigenen Eintrag. Es bleiben höchstens max_chats Chats, die ältesten fallen weg.
 """
 from __future__ import annotations
 
@@ -144,10 +146,13 @@ def _valid_messages(messages: Any) -> list[dict[str, Any]]:
 class ChatHistory:
     """Der laufende Chat und das Archiv. Nicht thread-sicher: api.py ruft es unter einem Lock auf."""
 
-    def __init__(self, store: ChatStore, clock: Callable[[], datetime.datetime] = datetime.datetime.now):
+    def __init__(self, store: ChatStore, clock: Callable[[], datetime.datetime] = datetime.datetime.now,
+                 save_all: Callable[[], bool] = lambda: False):
         self.store = store
         self.clock = clock
+        self.save_all = save_all   # Einstellung "Alle Chats automatisch speichern" (backend/chat_settings.py)
         self.current = self._fresh()
+        self.saved = save_all()   # sonst ist der laufende Chat temporär, bis der Nutzer ihn speichert
 
     def _now(self) -> str:
         return self.clock().isoformat(timespec="seconds")
@@ -157,9 +162,22 @@ class ChatHistory:
         return Chat(id=uuid.uuid4().hex, created=now, updated=now)
 
     def start_new(self) -> Chat:
-        """Neuer, leerer Chat; der bisherige ist schon gespeichert (sofern der Nutzer etwas geschrieben hat)."""
+        """Neuer, leerer Chat - temporär, außer bei "Alle Chats automatisch speichern"; ein ungespeicherter
+        bisheriger ist damit weg."""
         self.current = self._fresh()
+        self.saved = self.save_all()
         return self.current
+
+    def set_saved(self, saved: bool) -> bool:
+        """Laufenden Chat speichern (auch alles, was noch kommt) oder wieder temporär machen - dann
+        verschwindet er aus der Liste, bleibt aber im Popup. Gibt den neuen Zustand zurück.
+        OSError, wenn die Datei nicht geschrieben werden kann (der Chat bleibt dann temporär)."""
+        if saved and not self.saved and self.current.has_user_message:
+            self.store.save(self.current)
+        elif not saved and self.saved:
+            self.store.delete(self.current.id)
+        self.saved = bool(saved)
+        return self.saved
 
     def record_exchange(self, message: str, reply: dict[str, Any]) -> None:
         """Nachricht des Nutzers und die Antwort (wie presenter.present sie liefert) anhängen und speichern."""
@@ -184,7 +202,7 @@ class ChatHistory:
         chat.updated = entry["time"]
         if entry["role"] == "user" and not chat.title:
             chat.title = chat_title(entry["text"])
-        if save and chat.has_user_message:
+        if save and self.saved and chat.has_user_message:
             try:
                 self.store.save(chat)
             except OSError:   # z. B. Platte voll - der Chat läuft trotzdem weiter
@@ -192,8 +210,9 @@ class ChatHistory:
 
     def open(self, chat_id: str) -> Chat:
         """Gespeicherten Chat zum laufenden machen; KeyError, wenn es ihn nicht gibt."""
-        if chat_id != self.current.id:
+        if chat_id != self.current.id or not self.saved:
             self.current = self.store.load(chat_id)
+            self.saved = True
         return self.current
 
     def delete(self, chat_id: str) -> bool:
@@ -205,7 +224,7 @@ class ChatHistory:
         return False
 
     def summaries(self) -> list[dict[str, Any]]:
-        """Gespeicherte Chats fürs Popup, neueste zuerst; "current" markiert den laufenden."""
+        """Gespeicherte Chats fürs Popup, neueste zuerst; "current" markiert den laufenden (nur wenn gespeichert)."""
         return [{**chat.summary(), "current": chat.id == self.current.id} for chat in self.store.all()]
 
 

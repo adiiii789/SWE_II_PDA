@@ -37,10 +37,19 @@ def _clamped_size(available_width: int, available_height: int, height_ratio: flo
     return int(min(width, available_width)), int(min(height, available_height))
 
 
-def popup_size(available_width: int, available_height: int, scale: float, enlarged: bool) -> tuple[int, int]:
-    """Breite und Höhe des Popups (logische Pixel) auf einem Bildschirm mit dieser freien Fläche."""
+def popup_size(available_width: int, available_height: int, scale: float, enlarged: bool,
+               stage: bool = False) -> tuple[int, int]:
+    """Breite und Höhe des Popups (logische Pixel) auf einem Bildschirm mit dieser freien Fläche.
+    stage: Mikus Bühne im Popup (Darstellung "intern") - breiter, damit Board und Figur nebeneinander passen."""
     min_css_width, min_css_height = config.POPUP_MIN_CSS_SIZE
     minimum = (min_css_width * scale, min_css_height * scale)
+    if stage:
+        normal = _clamped_size(available_width, available_height, config.STAGE_HEIGHT_RATIO, config.STAGE_ASPECT,
+                               config.STAGE_MAX_WIDTH_RATIO, minimum)
+        if not enlarged:
+            return normal
+        return _clamped_size(available_width, available_height, config.STAGE_ENLARGED_HEIGHT_RATIO,
+                             config.STAGE_ENLARGED_ASPECT, config.STAGE_ENLARGED_MAX_WIDTH_RATIO, normal)
     normal = _clamped_size(available_width, available_height, config.POPUP_HEIGHT_RATIO, config.POPUP_ASPECT,
                            config.POPUP_MAX_WIDTH_RATIO, minimum)
     if not enlarged:

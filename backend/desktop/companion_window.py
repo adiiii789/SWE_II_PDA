@@ -26,7 +26,7 @@ from PyQt5.QtGui import QCursor, QRegion
 from PyQt5.QtWidgets import QVBoxLayout, QWidget
 
 from backend import config
-from backend.events import COMPANION, COMPANION_LAP, EventBus
+from backend.events import CHARACTER, COMPANION, COMPANION_LAP, EventBus
 
 
 SIDES = ("left", "right")
@@ -95,12 +95,23 @@ class CompanionWindow(QWidget):
     # Aus jedem Thread: einmal ums Popup fahren (die Seite wurde angeklickt)
     lap_requested = pyqtSignal()
 
-    def __init__(self, content: QWidget, popup: QWidget, event_bus: EventBus):
+    # Aus jedem Thread: Figur wechseln - "" = GLB-Begleiter (frontend/companion.html), sonst Adresse von Miku
+    page_requested = pyqtSignal(str)
+
+    # Aus jedem Thread: Darstellung "intern" (Miku im Popup) blendet den Begleiter aus
+    internal_requested = pyqtSignal(bool)
+
+    def __init__(self, content: QWidget, popup: QWidget, event_bus: EventBus, home_url: str = "",
+                 miku_url: str = ""):
         super().__init__(popup)   # gehört zum Popup, liegt damit immer mit ihm oben (siehe oben)
         self.content = content
         self.popup = popup
         self.wanted = True   # vom Nutzer gewünscht (Design-Panel)
+        self.internal = False   # Darstellung "intern": Miku steht im Popup, kein Begleiter daneben
         self.side = "left"
+        self.home_url = home_url   # frontend/companion.html samt Startmodell
+        self.miku_url = miku_url   # Miku-Viewer im Begleiter-Modus (backend/miku/server.py), "" = nicht verfügbar
+        self.showing_miku = False
         # Kein Fokus: Ein Klick auf den Begleiter darf das Popup nicht deaktivieren (es schlösse sich).
         self.setWindowFlags(Qt.Tool | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint
                             | Qt.WindowDoesNotAcceptFocus)
@@ -111,6 +122,7 @@ class CompanionWindow(QWidget):
         layout.addWidget(content)
 
         self._pointer = QPoint(-1, -1)
+        self._screen_info: tuple[int, ...] | None = None
         self._pointer_timer = QTimer(self)
         self._pointer_timer.setInterval(config.COMPANION_POINTER_MS)
         self._pointer_timer.timeout.connect(self._send_pointer)
@@ -124,6 +136,8 @@ class CompanionWindow(QWidget):
         self.visibility_requested.connect(self.set_wanted)
         self.side_requested.connect(self.set_side)
         self.lap_requested.connect(self.start_lap)
+        self.page_requested.connect(self.show_page)
+        self.internal_requested.connect(self.set_internal)
         self._unsubscribe = event_bus.subscribe(self._on_event)
         popup.installEventFilter(self)
 
@@ -197,7 +211,7 @@ class CompanionWindow(QWidget):
         self.content.page().runJavaScript("window.Companion && Companion.drive(null);")   # wieder zum Betrachter
 
     def _show_beside_popup(self) -> None:
-        if not self.wanted:
+        if not self.wanted or self.internal:
             return
         self.follow()
         self.show()
@@ -222,9 +236,29 @@ class CompanionWindow(QWidget):
         if self.isVisible():
             self.follow()
 
+    def set_internal(self, internal: bool) -> None:
+        """Darstellung "intern": Miku steht im Popup - der Begleiter verschwindet, "extern" kommt er wieder."""
+        self.internal = bool(internal)
+        if hasattr(self.popup, "relayout"):
+            self.popup.relayout()
+        if self.internal:
+            self.hide()
+        elif self.wanted and self.popup.isVisible():
+            self._show_beside_popup()
+
+    def show_page(self, miku: str) -> None:
+        """Figur wechseln: Miku-Viewer (miku = "1") oder der GLB-Begleiter (miku = "")."""
+        want_miku = bool(miku) and bool(self.miku_url)
+        if want_miku == self.showing_miku:
+            return
+        self.showing_miku = want_miku
+        url = self.miku_url if want_miku else self.home_url
+        if url and hasattr(self.content, "load_url"):
+            self.content.load_url(url)
+
     def reserve(self) -> tuple[int, int]:
         """Platz, den das Popup am Bildschirmrand frei lassen soll (PopupWindow.side_reserve)."""
-        if not self.wanted or self.side != "right":
+        if not self.wanted or self.internal or self.side != "right":
             return 0, 0
         screen = self.popup.screen() if hasattr(self.popup, "screen") else None
         available = screen.availableGeometry() if screen is not None else self.popup.geometry()
@@ -237,8 +271,13 @@ class CompanionWindow(QWidget):
         if name == COMPANION_LAP:
             self.lap_requested.emit()
             return
+        if name == CHARACTER and isinstance(payload, dict):
+            self.internal_requested.emit(payload.get("mode") == "internal")
+            return
         if name != COMPANION or not isinstance(payload, dict):
             return
+        if payload.get("kind") == "model":
+            self.page_requested.emit("1" if payload.get("figure") == "miku" else "")
         if payload.get("kind") == "visible":
             self.visibility_requested.emit(bool(payload.get("value")))
         elif payload.get("kind") == "side" and payload.get("value") in SIDES:
@@ -254,12 +293,25 @@ class CompanionWindow(QWidget):
         super().hideEvent(event)
 
     def _send_pointer(self) -> None:
+        self._send_screen_info()
         position = self.mapFromGlobal(QCursor.pos())
         if position == self._pointer:
             return
         self._pointer = position
         size = json.dumps([position.x(), position.y(), self.width(), self.height()])
         self.content.page().runJavaScript(f"window.Companion && Companion.pointer(...{size});")
+
+    def _send_screen_info(self) -> None:
+        """Lage auf dem Bildschirm an die Seite (Miku: Blickmitte "Bildschirmmitte" und Kalibrierung) - bei Änderung."""
+        screen = self.screen() if hasattr(self, "screen") else None
+        if screen is None:
+            return
+        origin, area = self.mapToGlobal(QPoint(0, 0)), screen.availableGeometry()
+        info = (origin.x(), origin.y(), area.x(), area.y(), area.width(), area.height())
+        if info == self._screen_info:
+            return
+        self._screen_info = info
+        self.content.page().runJavaScript(f"window.Companion && Companion.screen && Companion.screen{info};")
 
     def contains_cursor(self) -> bool:
         return self.isVisible() and self.geometry().contains(QCursor.pos())

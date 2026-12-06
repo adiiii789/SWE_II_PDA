@@ -235,6 +235,74 @@ class PopupPageTest(unittest.TestCase):
         self.assertTrue(last.endswith(demo.fallback), last)
         self.assertTrue(wait_until(lambda: f"<h2>{demo.title}</h2>" in run_js(self.page, IFRAME_HTML)))
 
+    def test_history_button_hides_and_shows_the_chat(self):
+        visible = "getComputedStyle(document.getElementById('chat-scroll')).visibility"
+        button = "document.getElementById('history-button')"
+        self.addCleanup(run_js, self.page, "resetSplit()")
+        run_js(self.page, button + ".click()")
+        self.assertTrue(wait_until(lambda: run_js(self.page, visible) == "hidden"))
+        self.assertTrue(run_js(self.page, button + ".classList.contains('active')"))
+        self.assertEqual(run_js(self.page, button + ".title"), "Chatverlauf wieder einblenden")
+        run_js(self.page, button + ".click()")
+        self.assertTrue(wait_until(lambda: run_js(self.page, visible) == "visible"))
+        self.assertFalse(run_js(self.page, button + ".classList.contains('active')"))
+
+    def test_history_button_removes_the_chat_card_on_the_stage(self):
+        # Miku-Bühne: nicht nur der Text, auch die halbdurchsichtige Karte dahinter verschwindet
+        self.addCleanup(run_js, self.page, "document.body.classList.remove('stage-mode'); resetSplit()")
+        run_js(self.page, "document.body.classList.add('stage-mode'); toggleHistory()")
+        style = "getComputedStyle(document.getElementById('chat-%s')%s).display"
+        self.assertEqual(run_js(self.page, style % ("scroll", "")), "none")
+        self.assertEqual(run_js(self.page, style % ("panel", ", '::before'")), "none")
+        self.assertEqual(run_js(self.page, "getComputedStyle(document.getElementById('input-form')).display"), "flex")
+        run_js(self.page, "document.getElementById('history-button').click()")
+        self.assertNotEqual(run_js(self.page, style % ("scroll", "")), "none")
+
+    def test_hidden_history_follows_a_switch_from_stage_to_external(self):
+        # Auf der Bühne ausgeblendet, dann "Extern": Ohne Bühne muss die Ansicht den Platz bekommen
+        # (history-closed, Aufteilung bis an die Eingabe) - sonst bleibt eine leere Lücke über der Eingabe
+        self.addCleanup(run_js, self.page, "document.body.classList.remove('stage-mode'); resetSplit()")
+        classes = "document.body.className.split(' ').filter(c => c.startsWith('history')).sort().join(',')"
+        run_js(self.page, "document.body.classList.add('stage-mode'); toggleHistory()")
+        self.assertEqual(run_js(self.page, classes), "history-hidden")
+        run_js(self.page, "document.body.classList.remove('stage-mode'); keepHistoryHidden()")
+        self.assertEqual(run_js(self.page, classes), "history-closed,history-hidden")
+        self.assertTrue(run_js(self.page, "historyButton.classList.contains('active')"))
+        run_js(self.page, "document.body.classList.add('stage-mode'); keepHistoryHidden()")   # und zurück
+        self.assertEqual(run_js(self.page, classes), "history-hidden")
+
+    def test_bookmark_saves_the_running_chat(self):
+        # Chats sind temporär, bis das Lesezeichen sie speichert; ein neuer Chat ist wieder temporär
+        saved = "document.getElementById('save-chat-button').classList.contains('active')"
+        run_js(self.page, "showNewChat()")
+        self.assertTrue(wait_until(lambda: run_js(self.page, saved) is False))
+        self.assertFalse(api.chat_saved())
+        run_js(self.page, "document.getElementById('save-chat-button').click()")
+        self.assertTrue(wait_until(lambda: run_js(self.page, saved)))
+        self.assertTrue(api.chat_saved())
+        run_js(self.page, "document.getElementById('save-chat-button').click()")
+        self.assertTrue(wait_until(lambda: run_js(self.page, saved) is False))
+        self.assertFalse(api.chat_saved())
+
+    def test_voice_shortcut_shows_question_and_answer(self):
+        # Sprach-Makro: Knopf und Avatar folgen dem Zustand, danach Frage und Antwort als Meldung im Chat
+        events.publish("voice_input", {"state": "recording"})
+        self.assertTrue(wait_until(lambda: run_js(self.page, "recordButton.disabled && recordState") == "recording"))
+        events.publish("voice_input", {"state": "idle", "error": "Ich habe nichts verstanden."})
+        self.assertTrue(wait_until(lambda: run_js(self.page, MESSAGES)[-1] == "message error:Ich habe nichts verstanden."))
+        self.assertEqual(run_js(self.page, "recordState + voiceShortcut"), "idleidle")
+
+        count = len(run_js(self.page, MESSAGES))
+        with mock.patch.object(api, "chat", return_value={"text": "Morgen wird es sonnig.", "html": ""}), \
+                mock.patch.object(api, "_speak") as speak:
+            api._answer_by_voice("Wie wird das Wetter?")
+        self.assertTrue(wait_until(lambda: len(run_js(self.page, MESSAGES)) == count + 2))
+        question, answer = run_js(self.page, MESSAGES)[-2:]
+        self.assertEqual(question, "message user:Wie wird das Wetter?")
+        self.assertTrue(answer.startswith(f"message assistant proactive:🔔 {api.VOICE_TITLE} · "), answer)
+        self.assertTrue(answer.endswith("Morgen wird es sonnig."), answer)
+        speak.assert_called_once_with("Morgen wird es sonnig.")
+
     def test_proactive_alert_waits_until_popup_is_opened(self):
         run_js(self.page, "showReply({text: 'Hallo', proactive: true, title: 'Termin'})")
         self.assertFalse(run_js(self.page, ALERT_THERE))   # Popup zu: noch nichts zu sehen
@@ -493,6 +561,22 @@ class ProactiveAlertTest(unittest.TestCase):
         self.js("showReply({text: 'Absatz\\n\\n'.repeat(200), proactive: true, title: 'Lang'})")
         self.wait_open()
         self.assertFalse(self.js(ALERT_MORE_HIDDEN))
+        self.dismiss()
+
+    def test_alert_fills_the_space_above_the_input_when_the_chat_is_hidden(self):
+        # Bühne mit ausgeblendetem Chat: früher landete die Einblendung winzig oben links (Verlauf ohne Fläche)
+        self.addCleanup(self.js, "document.body.classList.remove('stage-mode'); resetSplit()")
+        self.js("document.body.classList.add('stage-mode'); toggleHistory()")
+        # wie character.js auf der echten Bühne: die Eingabe sitzt unten über dem Raum
+        self.js("chatPanel.style.top = `${innerHeight - chatPanel.offsetHeight - 10}px`")
+        self.js("showReply({text: 'Gleich ist dein Termin.', proactive: true, title: 'Termin'})")
+        area = self.js("""(() => { const a = document.getElementById('proactive-alert').getBoundingClientRect();
+          const i = document.getElementById('input-form').getBoundingClientRect();
+          return [Math.round(a.left - i.left), Math.round(a.width - i.width), Math.round(i.top - a.bottom), a.height]; })()""")
+        self.assertEqual(area[:2], [0, 0])          # so breit wie die Eingabe
+        self.assertGreaterEqual(area[2], 0)          # endet über der Eingabe
+        self.assertGreater(area[3], 150)             # und hat Platz für Zeichen und Text
+        self.wait_open()
         self.dismiss()
 
     def test_works_without_animations_in_still_theme(self):

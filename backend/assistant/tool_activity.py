@@ -13,6 +13,15 @@ from __future__ import annotations
 from typing import Any
 
 TOOL_LABELS: dict[str, str] = {
+    "web_search": "Im Internet suchen",
+    "web_fetch": "Webseite lesen",
+    "show_on_board": "Anzeige vorbereiten",
+    "image_search": "Bilder suchen",
+    "gif_search": "GIFs suchen",
+    "timer_start": "Timer stellen",
+    "timer_status": "Timer abfragen",
+    "timer_cancel": "Timer stoppen",
+    "pomodoro_start": "Pomodoro starten",
     "list_emails": "Mails abrufen",
     "read_email": "Mail lesen",
     "read_attachment": "Anhang lesen",

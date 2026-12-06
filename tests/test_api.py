@@ -1,9 +1,11 @@
 import json
 import subprocess
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from backend import api
+from backend.voice_settings import VoiceSettings
 from backend.events import POPUP_ENLARGED, SPEECH_OUTPUT, events
 from tests.assistant.test_settings import MemoryStore
 from backend.views import InvalidViewRequestError
@@ -54,6 +56,9 @@ class SpeechApiTest(unittest.TestCase):
             patcher = mock.patch.object(api, name, return_value=value)
             patcher.start()
             self.addCleanup(patcher.stop)
+        cue = mock.patch.object(api, "play_record_cue")   # kein echter Ton aus den Lautsprechern
+        self.play_cue = cue.start()
+        self.addCleanup(cue.stop)
 
     def test_speech_support(self):
         self.assertEqual(api.speech_support(), {"input": True, "output": True})
@@ -65,6 +70,19 @@ class SpeechApiTest(unittest.TestCase):
         self.assertEqual(api.stop_recording(), "Hallo")
         api.cancel_recording()
         self.speech_input.cancel.assert_called_once()
+
+    def test_cue_plays_before_the_microphone_listens(self):
+        order = []
+        self.play_cue.side_effect = lambda volume: order.append(("cue", volume))
+        self.speech_input.start.side_effect = lambda: order.append("mic")
+        store = MemoryStore()
+        settings = VoiceSettings(store, Path(__file__).parent / "keine-stimmen", "de_DE-pavoque-low")
+        with mock.patch.object(api, "_voice_settings", return_value=settings):
+            api.start_recording()
+            self.assertEqual(order, [("cue", 1.0), "mic"])
+            settings.store_validated(settings.validated({"record_cue": False}))
+            api.start_recording()
+            self.assertEqual(order, [("cue", 1.0), "mic", "mic"])   # ausgeschaltet: kein Ton
 
     def test_speak_and_stop(self):
         api.speak("Hallo")

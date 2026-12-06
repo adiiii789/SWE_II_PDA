@@ -1,0 +1,63 @@
+{#- Laufende Timer (backend/assistant/skills/timer.py) mit Countdown.
+    Daten:
+      title   str
+      timers  [{label, remaining (s), total (s), phase, ends ("HH:MM:SS"), round ("2/4" oder "")}] -#}
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <style>
+{% include "theme.css" %}
+{% include "view.css" %}
+    .timer { margin-top: 14px; }
+    .row { display: flex; align-items: baseline; justify-content: space-between; }
+    .label { font-weight: 600; }
+    .phase { margin-left: 8px; font-size: 12px; color: var(--text-muted); }
+    .clock { font-family: var(--font-heading); font-size: 28px; font-variant-numeric: tabular-nums; }
+    .bar { height: 6px; margin-top: 6px; border-radius: 3px; background: var(--border); overflow: hidden; }
+    .bar i { display: block; height: 100%; background: var(--accent); }
+    .ends { font-size: 12px; color: var(--text-muted); margin-top: 4px; }
+    .done .clock { color: var(--accent); }
+  </style>
+</head>
+<body>
+  <h2>{{ title }}</h2>
+  {% if not timers %}<p>Kein Timer läuft.</p>{% endif %}
+  {% for timer in timers %}
+  <div class="timer" data-remaining="{{ timer.remaining }}" data-total="{{ timer.total }}">
+    <div class="row">
+      <span><span class="label">{{ timer.label }}</span>{% if timer.phase %}<span class="phase">{{ timer.phase }}{% if timer.round %} · Runde {{ timer.round }}{% endif %}</span>{% endif %}</span>
+      <span class="clock"></span>
+    </div>
+    <div class="bar"><i></i></div>
+    <div class="ends">endet um {{ timer.ends }}</div>
+  </div>
+  {% endfor %}
+  <script>
+{% include "view_size.js" %}
+EveViewSize.reportContent();
+(function () {
+  var start = Date.now();
+  var timers = Array.prototype.map.call(document.querySelectorAll(".timer"), function (el) {
+    return {el: el, remaining: Number(el.getAttribute("data-remaining")), total: Number(el.getAttribute("data-total")) || 1};
+  });
+  function format(s) {
+    var h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), r = s % 60;
+    var mm = h ? String(m).padStart(2, "0") : String(m);
+    return (h ? h + ":" : "") + mm + ":" + String(r).padStart(2, "0");
+  }
+  function tick() {
+    var passed = Math.floor((Date.now() - start) / 1000);
+    timers.forEach(function (t) {
+      var left = Math.max(0, t.remaining - passed);
+      t.el.querySelector(".clock").textContent = left ? format(left) : "Fertig";
+      t.el.querySelector(".bar i").style.width = (100 * (1 - left / t.total)).toFixed(1) + "%";
+      t.el.classList.toggle("done", !left);
+    });
+  }
+  tick();
+  setInterval(tick, 1000);
+})();
+  </script>
+</body>
+</html>

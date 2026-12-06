@@ -30,7 +30,8 @@ TOOLS_KEY = "tool_settings"
 PROACTIVE_KEY = "proactive_settings"      # Schema: backend/proactive_settings.py
 VOICE_KEY = "voice_settings"              # Schema: backend/voice_settings.py
 TRAVEL_KEY = "travel_settings"            # Schema: backend/assistant/skills/travel/settings.py
-SETTINGS_KEYS = (ANSWER_KEY, TOOLS_KEY, PROACTIVE_KEY, VOICE_KEY, TRAVEL_KEY)   # nicht als "Bekanntes über den Nutzer" ans Modell
+CHAT_KEY = "chat_settings"                # Schema: backend/chat_settings.py
+SETTINGS_KEYS = (ANSWER_KEY, TOOLS_KEY, PROACTIVE_KEY, VOICE_KEY, TRAVEL_KEY, CHAT_KEY)   # nicht als "Bekanntes über den Nutzer" ans Modell
 
 MAX_TEXT_CHARS = 1000                     # Freitext - schützt das Kontextfenster
 INTERNAL_TOOL_PREFIX = "watch_"           # nur für den Wächter (backend/watcher.py), nie fürs Sprachmodell
@@ -65,6 +66,7 @@ class Setting:
     minimum: float = 0           # nur number
     maximum: float = 100
     step: float = 1              # nur number: kleiner als 1 = Kommazahlen erlaubt (z. B. 0.1)
+    slider: str = ""             # nur number: als Schieberegler mit dieser Einheit (z. B. "%") statt Eingabefeld
 
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {"key": self.key, "label": self.label, "kind": self.kind,
@@ -73,6 +75,8 @@ class Setting:
             data["choices"] = [{"value": c.value, "label": c.label} for c in self.choices]
         if self.kind == "number":
             data["minimum"], data["maximum"], data["step"] = self.minimum, self.maximum, self.step
+            if self.slider:
+                data["slider"] = self.slider
         return data
 
     def clean(self, value: Any) -> Any:
@@ -266,6 +270,15 @@ TOOL_GROUPS: tuple[ToolGroup, ...] = (
                                             "set_home_address", "set_place_address"),
               "Weg zum nächsten Termin, zu anderen Zielen und nach Hause planen; Heimatadresse und Ortskürzel "
               "merken (Einstellungen dazu unter ⚙ → Reise)"),
+    ToolGroup("web", "Internet", ("web_search", "web_fetch"),
+              "Im Internet suchen und Webseiten lesen (DuckDuckGo, ohne Schlüssel); gelesene Seiten zeigt die "
+              "Anzeige, sofern sie es erlauben (⚙ → Begleiter)"),
+    ToolGroup("display", "Anzeige (Board)", ("show_on_board",),
+              "Tabellen, Listen, Anleitungen und kleine Formulare selbst auf die Anzeige bringen"),
+    ToolGroup("media", "Bilder und GIFs", ("image_search", "gif_search"),
+              "Bilder (DuckDuckGo) und GIFs (KLIPY, Schlüssel unter Zugangsdaten) suchen; ein Klick kopiert"),
+    ToolGroup("timer", "Timer und Pomodoro", ("timer_start", "timer_status", "timer_cancel", "pomodoro_start"),
+              "Countdown-Timer und Pomodoro-Phasen; am Ende meldet sich der Assistent"),
     ToolGroup("weather_stocks", "Wetter und Börse", ("get_weather_forecast", "get_stock_quotes"),
               "Wettervorhersage (Open-Meteo) und Aktienkurse (Alpha Vantage) - dieselben Quellen wie das "
               "Morning-Briefing, das sie auch abgeschaltet nutzt"),

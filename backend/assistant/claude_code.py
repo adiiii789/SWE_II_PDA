@@ -17,6 +17,9 @@ geht über den Rückruf call_tool an den Assistenten, damit Zustimmung und Einst
 from __future__ import annotations
 
 import json
+import logging
+import subprocess
+import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
@@ -32,6 +35,8 @@ LOGIN_HELP = ('Claude Code ist auf diesem Rechner nicht mit einem Claude-Konto a
               'Starte im Terminal "claude" und melde dich mit "/login" an.')
 
 ToolRunner = Callable[[str, dict[str, Any]], ToolResult]
+
+log = logging.getLogger(__name__)
 
 
 class ClaudeCodeError(LanguageModelError):
@@ -104,7 +109,38 @@ def _sdk() -> Any:
         import claude_agent_sdk
     except ImportError:
         raise ClaudeCodeError(INSTALL_HELP) from None
+    _hide_console_window()
     return claude_agent_sdk
+
+
+class _NoConsoleAnyio:
+    """anyio für den Transport des SDK - startet Prozesse ohne Konsolenfenster, alles andere unverändert."""
+
+    def __init__(self, anyio: Any):
+        self._anyio = anyio
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._anyio, name)
+
+    async def open_process(self, command: Any, **kwargs: Any) -> Any:
+        kwargs["creationflags"] = (kwargs.get("creationflags") or 0) | subprocess.CREATE_NO_WINDOW
+        return await self._anyio.open_process(command, **kwargs)
+
+
+def _hide_console_window() -> None:
+    """Windows: Claude Code ist ein Konsolenprogramm. Läuft der PDA ohne eigene Konsole (pythonw, IDE,
+    Autostart), öffnet Windows bei jeder Anfrage kurz ein Konsolenfenster - das SDK reicht kein
+    CREATE_NO_WINDOW durch. Deshalb bekommt sein Transport ein anyio, das das Flag setzt."""
+    if sys.platform != "win32":
+        return
+    try:
+        from claude_agent_sdk._internal.transport import subprocess_cli as transport
+        anyio = transport.anyio
+    except (ImportError, AttributeError):   # anderer Aufbau in einer neuen SDK-Version: dann eben mit Fenster
+        log.info("Konsolenfenster von Claude Code lässt sich nicht ausblenden (SDK-Aufbau geändert)")
+        return
+    if not isinstance(anyio, _NoConsoleAnyio):
+        transport.anyio = _NoConsoleAnyio(anyio)
 
 
 def _handler(name: str, call_tool: ToolRunner | None):

@@ -29,8 +29,29 @@ def configure_qt() -> None:
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(config.APP_USER_MODEL_ID)
 
 
+LOG_FORMAT = "%(levelname)s %(name)s: %(message)s"
+LOG_MAX_BYTES = 2 * 1024 * 1024   # danach eine neue Datei, zwei alte bleiben
+
+
+def configure_logging() -> None:
+    """Protokoll in die Konsole - ohne Konsole (Start mit pythonw.exe, z. B. per Autostart) in eine Datei:
+    <App-Datenordner>/logs/eve.log. Dorthin gehen dann auch print-Ausgaben (Plugins) und Absturzmeldungen."""
+    if sys.stderr is not None and sys.stdout is not None:
+        logging.basicConfig(level=logging.INFO, format=LOG_FORMAT)
+        return
+    from logging.handlers import RotatingFileHandler
+
+    folder = config.APP_DATA_DIR / "logs"
+    folder.mkdir(parents=True, exist_ok=True)
+    handler = RotatingFileHandler(folder / "eve.log", maxBytes=LOG_MAX_BYTES, backupCount=2, encoding="utf-8")
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s " + LOG_FORMAT, handlers=[handler])
+    stream = open(folder / "eve-ausgabe.log", "a", encoding="utf-8", buffering=1)   # noqa: SIM115  # bleibt offen
+    sys.stdout = sys.stdout or stream
+    sys.stderr = sys.stderr or stream
+
+
 def main() -> int:
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    configure_logging()
     configure_qt()
     qt_app = QApplication(sys.argv)
     qt_app.setApplicationName(config.APP_NAME)

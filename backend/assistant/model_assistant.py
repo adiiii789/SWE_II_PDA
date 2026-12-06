@@ -20,7 +20,8 @@ from backend.assistant.base import AssistantReply, ModelSelection
 from backend.assistant.commands import COMMANDS, MORNING_BRIEFING, morning_briefing
 from backend.assistant.live_view import LiveView
 from backend.assistant.tool_activity import tool_activity
-from backend.assistant.llm import ChatMessage, LanguageModelError, SelectableLanguageModel, ToolCall
+from backend.assistant.llm import (ChatMessage, LanguageModelError, ModelResponse, SelectableLanguageModel,
+                                   ToolCall)
 from backend.assistant.settings import CONFIRMED_TOOLS, SETTINGS_KEYS, AssistantSettings, is_internal_tool
 from backend.assistant.tools import Attachment, ToolProvider, ToolResult, ToolSpec
 from backend.config import APP_NAME
@@ -30,7 +31,11 @@ from backend.views import TemplateView, View
 log = logging.getLogger(__name__)
 
 PROVIDER_PREFERENCE = "model_provider"
-MODEL_PREFERENCES = frozenset({"ollama_model", "gemini_model", "claude_model", PROVIDER_PREFERENCE})
+THINK_PREFERENCE = "think_mode"   # Denkmodus (💭 im Chat): gründlicher, aber langsamer - Modelle ohne ignorieren ihn
+MODEL_PREFERENCES = frozenset({"ollama_model", "gemini_model", "claude_model", "ollama_cloud_model",
+                               "claude_api_model", PROVIDER_PREFERENCE, THINK_PREFERENCE})
+# Zustand der App im selben Store - kein Wissen über den Nutzer, geht also nicht ans Modell
+APP_STATE_PREFERENCES = frozenset({"read_aloud", "character", "media_search"})
 MAX_TOOL_RESULT_CHARS = 8000   # schützt das Kontextfenster kleiner Modelle
 
 # Länge, Sprache, Ton, Emojis usw. legt der Nutzer im Popup fest (backend/assistant/settings.py).
@@ -59,6 +64,10 @@ _WEEKDAYS = ("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag
 class ModelAssistant:
     """Erfüllt Assistant, ModelSelection, ProactiveAssistant und ConsultingAssistant (base.py)."""
 
+    # Werkzeugaufrufe erkennen, die das Modell als Text schreibt (calls_written_as_text) - nur für Anbieter,
+    # deren Verlauf ohne Zusatzdaten auskommt (nicht Gemini: dessen Parts samt Signaturen gehen zurück)
+    text_tool_calls = False
+
     provider: str
     model_preference: str
     model_commands: dict[str, str]
@@ -69,7 +78,8 @@ class ModelAssistant:
     def __init__(self, model: SelectableLanguageModel, tools: ToolProvider, preferences: PreferenceStore,
                  instructions: str = "", max_tool_rounds: int = 5, max_history: int = 30,
                  clock: Callable[[], datetime.datetime] = datetime.datetime.now,
-                 live_view: LiveView | None = None, on_tool: Callable[[dict], None] | None = None):
+                 live_view: LiveView | None = None, on_tool: Callable[[dict], None] | None = None,
+                 extra_instructions: Callable[[], str] | None = None):
         self.model = model
         self.tools = tools
         self.preferences = preferences
@@ -80,6 +90,9 @@ class ModelAssistant:
         self.clock = clock
         self.live_view = live_view or LiveView()   # Anzeige oben aktuell halten (live_view.py)
         self.on_tool = on_tool   # meldet laufende Werkzeugaufrufe ans Popup (tool_activity.py)
+        # Zusatz zur Systemanweisung, der sich ändern kann - z. B. die [aktionen] der sichtbaren Figur
+        # (backend/miku/avatar.py); leer = nichts
+        self.extra_instructions = extra_instructions
         self.history: list[ChatMessage] = []
         self._proposed: set[str] = set()   # riskante Aufrufe, zu denen das Modell gerade nachfragt
         self._approved: set[str] = set()   # davon die, denen der Nutzer zugestimmt hat
@@ -125,13 +138,15 @@ class ModelAssistant:
         start = len(self.history)
         self.history.append(ChatMessage("user", message))
         tool_log: list[tuple[ToolCall, ToolResult]] = []
+        self._apply_think()
         try:
             text = self._run(tool_log)
         except LanguageModelError as error:
             del self.history[start:]   # misslungene Runde nicht im Verlauf behalten
             return AssistantReply(f"Fehler von {self.provider} ({self.model.name}): {error}")
         self._trim_history()
-        return AssistantReply(text, self._tool_view(tool_log), _attachments(tool_log))
+        return AssistantReply(text, self._tool_view(tool_log), _attachments(tool_log),
+                              pages=_page_candidates(tool_log))
 
     # --- ProactiveAssistant ------------------------------------------------------------
     def announce(self, instruction: str) -> str | None:
@@ -192,6 +207,13 @@ class ModelAssistant:
             # In der letzten Runde keine Werkzeuge mehr anbieten: Das Modell muss antworten.
             offered = tools if round_ < self.max_tool_rounds else []
             response = self.model.chat([system, *self.history], offered)
+            if not response.wants_tools and self.text_tool_calls and offered:
+                # Kleine Modelle schreiben Werkzeuge manchmal als Text ("[web_search query=…]") statt sie
+                # aufzurufen - dann als echte Aufrufe ausführen, statt den Text vorzulesen.
+                written = calls_written_as_text(response.message.content, offered)
+                if written:
+                    log.info("Werkzeugaufrufe als Text erkannt: %s", [call.name for call in written])
+                    response = ModelResponse(replace(response.message, content="", tool_calls=written))
             self.history.append(response.message)
             if not response.wants_tools:
                 return response.message.content.strip() or "(Das Modell hat keine Antwort geliefert.)"
@@ -244,12 +266,25 @@ class ModelAssistant:
                  f"Jetzt ist {_WEEKDAYS[now.weekday()]}, der {now:%d.%m.%Y}, {now:%H:%M} Uhr.",
                  self.settings.instructions(tools)]
         context = {k: v for k, v in self.preferences.all().items()
-                   if k not in MODEL_PREFERENCES and k not in SETTINGS_KEYS}
+                   if k not in MODEL_PREFERENCES and k not in SETTINGS_KEYS and k not in APP_STATE_PREFERENCES}
         if context:
             parts.append("Bekanntes über den Nutzer: " + json.dumps(context, ensure_ascii=False))
         if self.instructions:
             parts.append(self.instructions)
+        if self.extra_instructions is not None:
+            try:
+                extra = self.extra_instructions()
+            except Exception:  # noqa: BLE001  # ein Zusatz darf die Antwort nie verhindern
+                log.exception("Zusatz zur Systemanweisung nicht verfügbar")
+                extra = ""
+            if extra:
+                parts.append(extra)
         return ChatMessage("system", "\n\n".join(parts))
+
+    def _apply_think(self) -> None:
+        """Denkmodus aus den Präferenzen ans Modell geben (Attribut think; Modelle ohne Denkmodus haben keins)."""
+        if hasattr(self.model, "think"):
+            self.model.think = bool(self.preferences.get(THINK_PREFERENCE, False))
 
     def _trim_history(self) -> None:
         # Vorne kürzen, aber immer an einer Nutzernachricht beginnen
@@ -327,3 +362,80 @@ def _attachments(tool_log: list[tuple[ToolCall, ToolResult]]) -> tuple[Attachmen
     unique = {attachment.uri: attachment for _, result in tool_log for attachment in result.attachments}
     return tuple(unique.values())
 
+
+
+# --- Werkzeugaufrufe als Text (aus der Toolbar übernommen) -------------------------------------
+# [web_search query="Wetter Berlin"], [timer_start minutes=5], web_search("…") - nur Namen angebotener Werkzeuge
+_TEXT_CALL = re.compile(r"\[\s*([a-z][a-z0-9_]{2,60})\s*(?:[:(]\s*)?([^\[\]]*?)\)?\s*\]"
+                        r"|\b([a-z][a-z0-9_]{2,60})\(([^()]*)\)")
+_KEY_VALUE = re.compile(r"([a-z_][a-z0-9_]*)\s*[=:]\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s,]+))")
+
+
+def calls_written_as_text(text: str, tools: Sequence[ToolSpec]) -> tuple[ToolCall, ...]:
+    """Werkzeugaufrufe, die das Modell in den Antworttext geschrieben hat, statt sie aufzurufen."""
+    specs = {spec.name: spec for spec in tools}
+    calls = []
+    for match in _TEXT_CALL.finditer(text or ""):
+        name = match.group(1) or match.group(3)
+        spec = specs.get(name)
+        if spec is None:
+            continue
+        arguments = _text_arguments(match.group(2) if match.group(1) else match.group(4), spec)
+        if arguments is not None:
+            calls.append(ToolCall(spec.name, arguments))
+    return tuple(calls)
+
+
+def _text_arguments(raw: str, spec: ToolSpec) -> dict | None:
+    """Argumente aus 'query="x" max_results=3', '{"query": "x"}' oder nur '"x"' (-> erster Pflichtparameter)."""
+    raw = (raw or "").strip()
+    properties = (spec.input_schema or {}).get("properties", {})
+    if raw.startswith("{"):
+        try:
+            parsed = json.loads(raw)
+            return parsed if isinstance(parsed, dict) else None
+        except ValueError:
+            pass
+    arguments = {}
+    for match in _KEY_VALUE.finditer(raw):
+        if match.group(1) in properties:
+            value = next(group for group in match.groups()[1:] if group is not None)
+            arguments[match.group(1)] = _coerce(value, properties[match.group(1)])
+    if arguments:
+        return arguments
+    required = (spec.input_schema or {}).get("required") or list(properties)
+    value = raw.lstrip(":= ").strip().strip("\"'")
+    if not required:
+        return {}
+    return {required[0]: _coerce(value, properties.get(required[0], {}))} if value else None
+
+
+def _coerce(value: str, schema: dict) -> object:
+    kind = schema.get("type")
+    try:
+        if kind == "integer":
+            return int(value)
+        if kind == "number":
+            return float(value)
+    except ValueError:
+        return value
+    if kind == "boolean":
+        return value.lower() in ("true", "1", "yes", "ja")
+    return value
+
+
+_URL = re.compile(r"https?://[^\s<>\"']+")
+MAX_PAGE_CANDIDATES = 6
+
+
+def _page_candidates(tool_log: list[tuple[ToolCall, ToolResult]]) -> tuple[str, ...]:
+    """Webseiten fürs Board, beste zuerst: gelesene (web_fetch, neueste zuerst), dann die Treffer der Suchen.
+    Gezeigt wird die erste, die sich einbetten lässt (backend/miku/web_page.py) - viele Seiten verbieten es."""
+    urls: list[str] = []
+    for call, result in reversed(tool_log):
+        if call.name == "web_fetch" and not result.is_error and isinstance(call.arguments.get("url"), str):
+            urls.append(call.arguments["url"])
+    for call, result in reversed(tool_log):
+        if call.name == "web_search" and not result.is_error:
+            urls.extend(match.group(0).rstrip(".,);") for match in _URL.finditer(result.content))
+    return tuple(dict.fromkeys(urls))[:MAX_PAGE_CANDIDATES]

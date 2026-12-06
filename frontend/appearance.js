@@ -449,6 +449,7 @@ const Appearance = (() => {
       notifyPython("companion", {kind: "side", value: companionSide});
       notifyPython("companion", {kind: "visible", value: companionShown});
     }
+    if (window.Character) Character.companionChanged();   // spricht Miku als Begleiter? (character.js)
     updatePanel();
   }
 

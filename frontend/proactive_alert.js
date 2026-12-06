@@ -38,8 +38,24 @@ const ProactiveAlert = (() => {
     shown = null;
   }
 
+  // Verlauf ausgeblendet (Knopf "Verlauf")? Dann hat er keine Fläche - auf der Bühne ist er ganz weg.
+  function historyGone() {
+    const box = document.getElementById("chat-history").getBoundingClientRect();
+    return box.width < 1 || box.height < MIN_TARGET_PX;
+  }
+
+  // Ohne Verlauf: über der Eingabe, so breit wie sie, von der Ansicht bzw. Bühne bis kurz über die Eingabe.
+  function areaAboveInput() {
+    const input = document.getElementById("input-form").getBoundingClientRect();
+    const stage = document.body.classList.contains("stage-mode") ? "stage-frame" : "view-frame";
+    const above = document.getElementById(stage).getBoundingClientRect();
+    const top = above.height > 0 ? above.top : 8;
+    return {left: input.left, top, width: input.width, height: Math.max(0, input.top - 8 - top)};
+  }
+
   // Fläche genau über Ansicht und Verlauf legen - innerhalb ihrer Rahmen (Gameboy: nur der Bildschirm).
   function displayArea() {
+    if (historyGone()) return areaAboveInput();
     const view = document.getElementById("view-frame");
     const chat = document.getElementById("chat-scroll");
     const viewBox = view.getBoundingClientRect();
@@ -64,11 +80,13 @@ const ProactiveAlert = (() => {
   }
 
   // Ziel der Fläche: die Nachricht. Liest man gerade weiter oben, liegt sie außerhalb des Verlaufs -
-  // dann zum nächsten sichtbaren Rand, nicht aus dem Chat heraus.
+  // dann zum nächsten sichtbaren Rand, nicht aus dem Chat heraus. Ist der Verlauf ausgeblendet: in die Eingabe.
   function shrinkTo(message) {
     const panel = overlay.querySelector(".alert-panel").getBoundingClientRect();
-    const target = message.getBoundingClientRect();
-    const history = document.getElementById("chat-history").getBoundingClientRect();
+    const gone = historyGone();
+    const input = document.getElementById("input-form").getBoundingClientRect();
+    const target = gone ? input : message.getBoundingClientRect();
+    const history = gone ? input : document.getElementById("chat-history").getBoundingClientRect();
     const top = Math.max(history.top, Math.min(target.top, history.bottom - MIN_TARGET_PX));
     const bottom = Math.min(history.bottom, Math.max(target.bottom, top + MIN_TARGET_PX));
     overlay.style.setProperty("--to-x", `${target.left - panel.left}px`);

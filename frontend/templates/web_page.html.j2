@@ -1,0 +1,29 @@
+{#- Webseite, die der Assistent gelesen hat (backend/miku/web_page.py), in der Anzeige des Popups.
+    Auf Mikus Bühne zeigt frontend/miku/board/web.html dieselbe Seite.
+    Daten: url (geprüft: öffentlich, einbettbar), title, host
+    Sicherheit: Sandbox ohne Skripte, eigener leerer Ursprung, keine Pop-ups, kein Referrer. -#}
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="referrer" content="no-referrer">
+  <style>
+{% include "theme.css" %}
+    html, body { margin: 0; height: 100%; overflow: hidden; background: var(--surface); }
+    #bar { height: 30px; display: flex; align-items: center; padding: 0 12px; font-size: 13px; white-space: nowrap;
+           overflow: hidden; color: var(--text); border-bottom: var(--bw) solid var(--border); }
+    #host { font-weight: 600; margin-right: 8px; }
+    #title { color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; }
+    #mode { margin-left: auto; padding-left: 8px; color: var(--text-muted); font-size: 11px; }
+    iframe { position: absolute; top: 31px; left: 0; width: 100%; height: calc(100% - 31px); border: 0; background: #fff; }
+  </style>
+</head>
+<body>
+  <div id="bar"><span id="host">{{ host }}</span><span id="title">{{ title }}</span><span id="mode">ohne Skripte</span></div>
+  <iframe sandbox="" referrerpolicy="no-referrer" src="{{ url }}" title="{{ title }}"></iframe>
+  <script>
+{% include "view_size.js" %}
+EveViewSize.report({min: 200, ideal: 520, max: 0});
+  </script>
+</body>
+</html>

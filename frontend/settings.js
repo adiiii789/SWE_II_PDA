@@ -12,7 +12,7 @@ const settingsResetButton = document.getElementById("settings-reset");
 const settingsTabs = Array.from(document.querySelectorAll("#settings-tabs button"));
 
 let settingsForm = null;       // letzte Antwort von get_settings()
-let settingsTab = "answer";    // "answer" | "tools" | "proactive" | "voice" | "travel" | "companion" | "keys"
+let settingsTab = "answer";    // "answer" | "tools" | "proactive" | "voice" | "chats" | "travel" | "companion" | "keys"
 let resetArmed = false;        // Zurücksetzen braucht einen zweiten Klick
 
 function element(tag, className, text) {
@@ -66,13 +66,23 @@ function buildField(field, value, idPrefix) {
     read = () => input.checked;
   } else if (field.kind === "number") {
     const input = element("input");
-    input.type = "number";
+    input.type = field.slider ? "range" : "number";   // slider: Schieberegler mit Einheit (z. B. Lautstärke)
     input.id = id;
     input.min = field.minimum;
     input.max = field.maximum;
     input.step = field.step || 1;   // kleiner als 1: Kommazahlen
     input.value = value;
-    row.append(label, input);
+    if (field.slider) {
+      const box = element("div", "setting-slider");
+      const shown = element("span", "setting-slider-value");
+      const update = () => { shown.textContent = `${input.value} ${field.slider}`; };
+      input.addEventListener("input", update);
+      update();
+      box.append(input, shown);
+      row.append(label, box);
+    } else {
+      row.append(label, input);
+    }
     read = () => Number(input.value);
   } else if (field.kind === "time") {
     const input = element("input");
@@ -110,7 +120,18 @@ let readSettings = () => ({});
 let companionChoice = {models: [], value: "builtin"};   // für das Feld "Figur", siehe openSettings
 
 function companionFields() {
+  const miku = Character.mikuChosen() ? [
+    {key: "mode", kind: "choice", label: "Miku: Darstellung",
+      help: "Intern: Das Fenster wird zur Bühne mit Raum, Board und Figur, der Chat liegt darüber. " +
+            "Extern: Miku steht als Begleiter neben dem Fenster (Figur \"Miku\" unten). Umschalten geht auch oben in der Kopfzeile.",
+      choices: [{value: "internal", label: "Intern - Bühne im Fenster"}, {value: "external", label: "Extern - Begleiter daneben"}]},
+    {key: "web_on_board", kind: "bool", label: "Gelesene Webseiten auf der Anzeige zeigen",
+      help: "Hat der Assistent im Internet gelesen und keine eigene Ansicht, zeigt die Anzeige die Seite (ohne Skripte)."},
+    {key: "board_input", kind: "bool", label: "Eingaben auf der Anzeige an den Assistenten",
+      help: "Knöpfe und Felder, die der Assistent mit show_on_board zeigt: Antippen geht als Nachricht an ihn."},
+  ] : [];
   return [
+    ...miku,
     {key: "shown", kind: "bool", label: "3D-Begleiter anzeigen"},
     {key: "model", kind: "choice", label: "Figur",
       help: "Modelle aus dem Ordner frontend/models. Anpassen lässt sich jedes über eine gleichnamige .json-Datei.",
@@ -159,6 +180,17 @@ function renderSettings() {
   previewButton.disabled = !speech.output;
   if (!speech.output) previewRow.appendChild(element("div", "setting-help", "Sprachausgabe ist nicht verfügbar."));
   previewButton.addEventListener("click", () => previewVoice(readVoice()));
+  // Lautstärke gleich hörbar machen: Miku (Bühne/Begleiter) bekommt sie beim Ziehen, gespeichert wird mit "Speichern"
+  const volumeInput = voiceSection.querySelector('.setting[data-key="volume"] input[type=range]');
+  if (volumeInput) volumeInput.addEventListener("change", () => Character.setVolume(Number(volumeInput.value) / 100));
+
+  // Chats (backend/chat_settings.py): temporär oder alle automatisch speichern
+  const chatSection = element("section", "settings-section");
+  chatSection.dataset.tab = "chats";
+  chatSection.appendChild(element("p", "settings-intro",
+    "Ob Gespräche von selbst gespeichert werden. Einzelne Chats speicherst du mit dem Lesezeichen oben."));
+  const chatForm = settingsForm.chat || {fields: [], values: {}};
+  const readChat = buildFields(chatSection, chatForm.fields, chatForm.values, "chat");
 
   // Reise-Assistent (backend/assistant/skills/travel/settings.py)
   const travelSection = element("section", "settings-section");
@@ -171,9 +203,25 @@ function renderSettings() {
   const companionSection = element("section", "settings-section");
   companionSection.dataset.tab = "companion";
   companionSection.appendChild(element("p", "settings-intro",
-    "Die 3D-Figur neben dem Fenster. Sie zeigt mit Augen und Licht, ob der Assistent zuhört, nachdenkt oder spricht."));
+    "Die 3D-Figur: Miku im Fenster (intern) oder eine Figur neben dem Fenster (extern). Sie zeigt, ob der Assistent " +
+    "zuhört, nachdenkt oder spricht; Miku spricht selbst, gestikuliert und läuft zum Board."));
+  const figureInfo = Character.info() || {};
+  if (Character.mikuChosen()) {   // Blick des Begleiters (extern) kalibrieren - auf der Bühne: ☰ → 👀 Blick
+    const row = companionSection.appendChild(element("div", "setting"));
+    const calibrate = row.appendChild(element("button", "", "🎯 Blick des Begleiters kalibrieren"));
+    const reset = row.appendChild(element("button", "", "↺ Zurücksetzen"));
+    calibrate.type = reset.type = "button";
+    reset.style.marginLeft = "6px";
+    row.appendChild(element("div", "setting-help",
+      "Für Miku neben dem Fenster: nach dem Klick die Maus dorthin bewegen, wo sie geradeaus schauen soll " +
+      "(z. B. zur Bildschirmmitte oder zur Kamera). Auf der Bühne geht das über ☰ → 👀 Blick."));
+    calibrate.addEventListener("click", () => { closeSettings(); Character.calibrateCompanion(); });
+    reset.addEventListener("click", () => Character.calibrateCompanion(true));
+  }
   const readCompanion = buildFields(companionSection, companionFields(),
-    {shown: Appearance.companionShown, side: Appearance.companionSide, model: companionChoice.value}, "companion");
+    {shown: Appearance.companionShown, side: Appearance.companionSide, model: companionChoice.value,
+      mode: Character.isInternal() ? "internal" : "external", web_on_board: figureInfo.web_on_board !== false,
+      board_input: figureInfo.board_input !== false}, "companion");
 
   // Zugangsdaten (backend/api_keys.py): Werte kommen nie zurück ins Popup
   const keySection = element("section", "settings-section");
@@ -183,11 +231,11 @@ function renderSettings() {
     "leer lassen = unverändert. Gilt ab der nächsten Anfrage (die Reise-Erinnerung ab dem nächsten Start)."));
   const readKeys = buildKeys(keySection, settingsForm.keys || []);
 
-  settingsBody.append(answerSection, toolSection, proactiveSection, voiceSection, travelSection, companionSection,
-    keySection);
+  settingsBody.append(answerSection, toolSection, proactiveSection, voiceSection, chatSection, travelSection,
+    companionSection, keySection);
   const readAll = readers => Object.fromEntries(Object.entries(readers).map(([id, read]) => [id, read()]));
   readSettings = () => ({answer: readAnswer(), tools: readAll(toolReaders), proactive: readAll(proactiveReaders),
-    voice: readVoice(), travel: readAll(travelReaders), keys: readKeys(), companion: readCompanion()});
+    voice: readVoice(), chat: readChat(), travel: readAll(travelReaders), keys: readKeys(), companion: readCompanion()});
   showSettingsTab(settingsTab);
 }
 
@@ -311,11 +359,21 @@ async function saveSettings() {
   try {
     const {companion, ...values} = readSettings();
     settingsForm = await save_settings(values);
+    Character.setVolume(settingsForm.voice.values.volume / 100);   // Miku spricht ab jetzt so laut
+    Chats.setSaved(await chat_saved());   // "Alle Chats speichern" gilt sofort auch für den laufenden
     Appearance.applyCompanion(companion.shown ? companion.side : "off");
     if (companion.model !== companionChoice.value) {
       companionChoice.value = companion.model;
-      chooseCompanionModel(companion.model);
+      await chooseCompanionModel(companion.model);   // stellt bei Miku die Stimme um (api.select_figure)
+      settingsForm = await get_settings();
     }
+    if (companion.mode && Character.mikuChosen()) {   // Miku: Darstellung und Anzeige-Optionen (api.set_character)
+      const before = Character.isInternal() ? "internal" : "external";
+      await set_character({web_on_board: companion.web_on_board, board_input: companion.board_input});
+      if (companion.mode !== before) await Character.setMode(companion.mode);
+      else await Character.init();
+    }
+    Character.companionChanged();
     closeSettings();
     addMessage("Einstellungen gespeichert - sie gelten ab sofort.", "assistant");
   } catch (error) {

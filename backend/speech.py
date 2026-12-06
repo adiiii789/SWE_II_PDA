@@ -56,9 +56,10 @@ class SpeechInput(Protocol):
 
 @runtime_checkable
 class SpeechOutput(Protocol):
-    def speak(self, text: str, voice: Voice | None = None) -> None:
+    def speak(self, text: str, voice: Voice | None = None, volume: float | None = None) -> None:
         """Text vorlesen; kehrt sofort zurück und unterbricht, was gerade gesprochen wird.
-        voice: einmal eine andere Piper-Stimme (Probe in den Einstellungen), sonst die eingestellte."""
+        voice: einmal eine andere Piper-Stimme (Probe in den Einstellungen), sonst die eingestellte.
+        volume: einmal eine andere Lautstärke (Faktor, Probe), sonst die eingestellte."""
         ...
 
     def stop(self) -> None:
@@ -314,6 +315,35 @@ class FallbackSynthesizer:
         raise RuntimeError("Keine Sprachausgabe verfügbar")
 
 
+CUE_SAMPLE_RATE = 44100
+CUE_NOTES = ((880.0, 0.07), (1320.0, 0.09))   # zwei kurze, steigende Töne: "ich höre zu"
+CUE_LEVEL = 0.25                              # bei Lautstärke 100 %
+
+
+def record_cue(volume: float = 1.0, sample_rate: int = CUE_SAMPLE_RATE) -> Any:
+    """Ton für den Start der Aufnahme als float32-Samples (mono); weiche Ein- und Ausblendung gegen Knacken."""
+    import numpy as np
+
+    parts = []
+    for frequency, seconds in CUE_NOTES:
+        t = np.arange(int(sample_rate * seconds)) / sample_rate
+        envelope = np.minimum(1.0, np.minimum(t, seconds - t) / 0.01)   # 10 ms ein- und ausblenden
+        parts.append(np.sin(2 * np.pi * frequency * t) * envelope)
+    return (np.concatenate(parts) * CUE_LEVEL * max(0.0, min(volume, 1.5))).astype(np.float32)
+
+
+def play_record_cue(volume: float = 1.0) -> None:
+    """Startton abspielen und warten, bis er vorbei ist - sonst nähme das Mikrofon ihn mit auf. Fehler nur ins Log."""
+    if volume <= 0:
+        return
+    try:
+        import sounddevice as sd
+
+        sd.play(record_cue(volume), CUE_SAMPLE_RATE, blocking=True)
+    except Exception as error:  # noqa: BLE001  # ohne Ton geht die Aufnahme trotzdem
+        log.info("Startton nicht abgespielt: %s", error)
+
+
 class AudioPlayer:
     """Spielt über das Standard-Ausgabegerät; play() kehrt sofort zurück, wait() wartet aufs Ende."""
 
@@ -341,15 +371,17 @@ class VoiceOutput:
     Stimme rechnet noch oder spielt), False, wenn er fertig, abgebrochen oder fehlgeschlagen ist -
     das Popup zeigt damit den Knopf zum Unterbrechen (frontend/popup.js)."""
 
-    def __init__(self, synthesizer: Synthesizer, player: Any, on_change: Callable[[bool], None] | None = None):
+    def __init__(self, synthesizer: Synthesizer, player: Any, on_change: Callable[[bool], None] | None = None,
+                 volume: Callable[[], float] | None = None):
         self._synthesizer = synthesizer
         self._player = player
         self._on_change = on_change
+        self._volume = volume   # Lautstärke als Faktor (Einstellungen → Stimme), None = unverändert
         self._generation = 0          # stop()/speak() machen ältere, noch laufende Aufträge ungültig
         self._speaking = False
         self._lock = threading.Lock()
 
-    def speak(self, text: str, voice: Voice | None = None) -> None:
+    def speak(self, text: str, voice: Voice | None = None, volume: float | None = None) -> None:
         text = speakable(text)
         with self._lock:
             self._generation += 1
@@ -357,7 +389,7 @@ class VoiceOutput:
             self._report(bool(text))
         self._player.stop()
         if text:
-            threading.Thread(target=self._speak, args=(text, generation, voice), name="speech-out",
+            threading.Thread(target=self._speak, args=(text, generation, voice, volume), name="speech-out",
                              daemon=True).start()
 
     def stop(self) -> None:
@@ -366,9 +398,13 @@ class VoiceOutput:
             self._report(False)
         self._player.stop()
 
-    def _speak(self, text: str, generation: int, voice: Voice | None) -> None:
+    def _speak(self, text: str, generation: int, voice: Voice | None, volume: float | None = None) -> None:
         try:
             audio, sample_rate = self._synthesizer.synthesize(text, voice)
+            if volume is None and self._volume is not None:
+                volume = self._volume()
+            if volume is not None and abs(volume - 1.0) > 1e-3:
+                audio = scale_volume(audio, volume)
         except Exception:  # noqa: BLE001  # läuft im eigenen Thread - nur protokollieren
             log.exception("Vorlesen fehlgeschlagen")
             self._finish(generation)
@@ -399,6 +435,14 @@ class VoiceOutput:
                 self._on_change(speaking)
             except Exception:  # noqa: BLE001  # Anzeige ist Zugabe - Vorlesen geht trotzdem
                 log.exception("Vorlese-Zustand nicht gemeldet")
+
+
+def scale_volume(audio: Any, factor: float) -> Any:
+    """int16-Samples lauter oder leiser (Faktor 0 bis 1,5), ohne Überlauf."""
+    import numpy as np
+
+    scaled = np.asarray(audio, dtype=np.float32) * max(0.0, min(1.5, float(factor)))
+    return np.clip(scaled, -32768, 32767).astype(np.int16)
 
 
 _MARKDOWN = re.compile(r"[*_#`>|~]+")
@@ -445,13 +489,10 @@ def create_speech_input() -> SpeechInput | None:
     return VoiceInput(Microphone(), transcriber)
 
 
-def create_speech_output(voice: Callable[[], Voice] | None = None,
-                         on_change: Callable[[bool], None] | None = None) -> SpeechOutput | None:
-    """Sprachausgabe mit Piper und plattformspezifischer Ersatzstimme.
-    voice: liefert die eingestellte Piper-Stimme (backend/voice_settings.py); ohne gilt config.PIPER_VOICE.
-    on_change: bekommt True/False, wenn das Vorlesen anfängt/aufhört (siehe VoiceOutput)."""
-    if not _installed("sounddevice", "numpy"):
-        log.info("Sprachausgabe aus: sounddevice nicht installiert")
+def create_fallback_synthesizer(voice: Callable[[], Voice] | Voice | None = None) -> FallbackSynthesizer | None:
+    """Piper und plattformspezifische Ersatzstimme; None, wenn keine verfügbar ist (numpy fehlt o. Ä.).
+    voice: liefert die eingestellte Piper-Stimme (backend/voice_settings.py); ohne gilt config.PIPER_VOICE."""
+    if not _installed("numpy"):
         return None
     synthesizers: list[Synthesizer] = []
     if _installed("piper"):
@@ -460,7 +501,22 @@ def create_speech_output(voice: Callable[[], Voice] | None = None,
         synthesizers.append(MacSynthesizer(config.SPEECH_LANGUAGE or None, config.MAC_VOICE))
     elif sys.platform == "win32" and _installed("win32com"):
         synthesizers.append(SapiSynthesizer(config.SPEECH_LANGUAGE or None))
-    if not synthesizers:
+    return FallbackSynthesizer(synthesizers) if synthesizers else None
+
+
+def create_speech_output(voice: Callable[[], Voice] | None = None,
+                         on_change: Callable[[bool], None] | None = None,
+                         synthesizer: Synthesizer | None = None,
+                         volume: Callable[[], float] | None = None) -> SpeechOutput | None:
+    """Sprachausgabe über die Lautsprecher.
+    voice: liefert die eingestellte Piper-Stimme (backend/voice_settings.py); ohne gilt config.PIPER_VOICE.
+    on_change: bekommt True/False, wenn das Vorlesen anfängt/aufhört (siehe VoiceOutput).
+    synthesizer: fertiger Synthesizer (z. B. mit Miku-Stimme, backend/miku/voices.py); sonst Piper & Co."""
+    if not _installed("sounddevice", "numpy"):
+        log.info("Sprachausgabe aus: sounddevice nicht installiert")
+        return None
+    synthesizer = synthesizer or create_fallback_synthesizer(voice)
+    if synthesizer is None:
         log.info("Sprachausgabe aus: keine Stimme verfügbar")
         return None
-    return VoiceOutput(FallbackSynthesizer(synthesizers), AudioPlayer(), on_change)
+    return VoiceOutput(synthesizer, AudioPlayer(), on_change, volume)

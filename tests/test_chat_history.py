@@ -35,7 +35,52 @@ class TempDirTest(unittest.TestCase):
 
 
 class ChatHistoryTest(TempDirTest):
+    def test_new_chats_are_temporary_until_saved(self):
+        self.history.record_exchange("Geheim", {"text": "Psst."})
+        self.assertFalse(self.history.saved)
+        self.assertEqual(self.history.summaries(), [])
+        self.assertFalse(self.dir.exists() and any(self.dir.glob("*.json")))
+
+        self.assertTrue(self.history.set_saved(True))   # speichert das Bisherige ...
+        [summary] = self.history.summaries()
+        self.assertEqual((summary["title"], summary["count"]), ("Geheim", 2))
+        self.history.record_exchange("Und weiter?", {"text": "Ja."})   # ... und alles, was noch kommt
+        self.assertEqual(len(self.store.load(self.history.current.id).messages), 4)
+
+        self.assertFalse(self.history.set_saved(False))   # wieder temporär: aus der Liste, im Chat bleibt alles
+        self.assertEqual(self.history.summaries(), [])
+        self.assertEqual(len(self.history.current.messages), 4)
+        self.history.record_exchange("Noch was", {"text": "Ok."})
+        self.assertEqual(self.history.summaries(), [])
+
+    def test_save_all_saves_every_new_chat(self):
+        history = ChatHistory(self.store, Clock(), save_all=lambda: True)
+        history.record_exchange("Von selbst", {"text": "ok"})
+        history.start_new()
+        history.record_exchange("Auch", {"text": "ok"})
+        self.assertEqual([c["title"] for c in history.summaries()], ["Auch", "Von selbst"])
+        history.set_saved(False)   # einzelner Chat trotzdem temporär
+        self.assertEqual([c["title"] for c in history.summaries()], ["Von selbst"])
+
+    def test_saving_an_empty_chat_waits_for_the_first_message(self):
+        self.history.set_saved(True)
+        self.assertEqual(self.history.summaries(), [])
+        self.history.record_exchange("Hallo", {"text": "Hi"})
+        self.assertEqual(len(self.history.summaries()), 1)
+
+    def test_new_chat_is_temporary_again_and_opened_chats_stay_saved(self):
+        self.history.set_saved(True)
+        self.history.record_exchange("Erster", {"text": "a"})
+        first = self.history.current.id
+        self.history.start_new()
+        self.assertFalse(self.history.saved)
+        self.history.record_exchange("Zweiter (temporär)", {"text": "b"})
+        self.history.open(first)
+        self.assertTrue(self.history.saved)
+        self.assertEqual([c["title"] for c in self.history.summaries()], ["Erster"])
+
     def test_chat_is_saved_once_the_user_wrote_something(self):
+        self.history.set_saved(True)
         self.history.record_reply({"text": "Guten Morgen!", "proactive": True, "title": "Briefing"})
         self.assertEqual(self.history.summaries(), [])   # nur eine Meldung: kein eigener Eintrag
         self.history.record_exchange("Wie wird das Wetter?", {"text": "Sonnig.", "html": "<p>x</p>"})
@@ -49,6 +94,7 @@ class ChatHistoryTest(TempDirTest):
         self.assertNotIn("html", saved.messages[2])   # Ansichten nur mit "Anzeigen"-Knopf
 
     def test_views_with_button_are_kept_unless_huge(self):
+        self.history.set_saved(True)
         self.history.record_exchange("reise", {"text": "Plan", "html": "<p>Karte</p>", "view_button": "Anzeigen"})
         self.history.record_exchange("nochmal", {"text": "Plan", "html": "x" * (MAX_VIEW_CHARS + 1),
                                                  "view_button": "Anzeigen"})
@@ -57,9 +103,11 @@ class ChatHistoryTest(TempDirTest):
         self.assertNotIn("html", messages[3])
 
     def test_new_open_and_delete(self):
+        self.history.set_saved(True)
         self.history.record_exchange("Erster", {"text": "a"})
         first = self.history.current.id
         self.history.start_new()
+        self.history.set_saved(True)
         self.history.record_exchange("Zweiter", {"text": "b"})
         second = self.history.current.id
         self.assertEqual([c["title"] for c in self.history.summaries()], ["Zweiter", "Erster"])
@@ -78,6 +126,7 @@ class ChatHistoryTest(TempDirTest):
     def test_oldest_chats_are_pruned(self):
         for index in range(5):
             self.history.start_new()
+            self.history.set_saved(True)
             self.history.record_exchange(f"Chat {index}", {"text": "ok"})
         self.assertEqual([c["title"] for c in self.history.summaries()], ["Chat 4", "Chat 3", "Chat 2"])
 
@@ -90,6 +139,7 @@ class ChatHistoryTest(TempDirTest):
                          [("user", "Was ist 2+2?"), ("assistant", "4"), ("assistant", "Termin in 10 Minuten")])
 
     def test_unwritable_store_does_not_break_the_chat(self):
+        self.history.set_saved(True)
         with mock.patch.object(self.store, "save", side_effect=OSError("voll")), self.assertLogs(level="ERROR"):
             self.history.record_exchange("Hallo", {"text": "Hi"})
         self.assertEqual(len(self.history.current.messages), 2)
@@ -97,6 +147,7 @@ class ChatHistoryTest(TempDirTest):
 
 class ChatStoreTest(TempDirTest):
     def test_broken_and_foreign_files_are_skipped(self):
+        self.history.set_saved(True)
         self.history.record_exchange("Hallo", {"text": "Hi"})
         (self.dir / ("a" * 32 + ".json")).write_text("{kaputt", encoding="utf-8")
         (self.dir / "notizen.json").write_text("{}", encoding="utf-8")
@@ -110,6 +161,7 @@ class ChatStoreTest(TempDirTest):
             self.store.load("../preferences")
 
     def test_saved_file_is_json(self):
+        self.history.set_saved(True)
         self.history.record_exchange("Hallo", {"text": "Hi"})
         data = json.loads((self.dir / f"{self.history.current.id}.json").read_text(encoding="utf-8"))
         self.assertEqual(data["title"], "Hallo")
@@ -151,17 +203,36 @@ class ChatApiTest(TempDirTest):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def test_chat_is_recorded_and_can_be_reopened(self):
+    def test_chat_is_temporary_until_saved_and_can_be_reopened(self):
         api.chat("uhrzeit")
+        self.assertEqual(api.list_chats(), [])
+        self.assertFalse(api.chat_saved())
+        self.assertTrue(api.set_chat_saved(True))
         [summary] = api.list_chats()
         self.assertEqual(summary["title"], "uhrzeit")
         api.new_chat()
         self.assertFalse(api.list_chats()[0]["current"])
+        self.assertFalse(api.chat_saved())
         opened = api.open_chat(summary["id"])
+        self.assertTrue(opened["saved"] and api.chat_saved())
         self.assertEqual([m["role"] for m in opened["messages"]], ["user", "assistant"])
         self.assertTrue(api.list_chats()[0]["current"])
 
+    def test_unsaving_removes_the_chat_from_the_list(self):
+        api.set_chat_saved(True)
+        api.chat("Hallo")
+        self.assertFalse(api.set_chat_saved(False))
+        self.assertEqual(api.list_chats(), [])
+
+    def test_save_error_is_reported(self):
+        api.chat("Hallo")
+        with mock.patch.object(self.store, "save", side_effect=OSError("voll")), self.assertLogs(level="ERROR"), \
+                self.assertRaisesRegex(ValueError, "nicht gespeichert"):
+            api.set_chat_saved(True)
+        self.assertFalse(api.chat_saved())
+
     def test_open_chat_restores_the_assistant(self):
+        api.set_chat_saved(True)
         api.chat("Erzähl was")
         chat_id = self.history.current.id
         api.new_chat()
@@ -176,14 +247,17 @@ class ChatApiTest(TempDirTest):
         self.assertEqual(fake.restored[0], ("user", "Erzähl was"))
 
     def test_neu_starts_a_new_chat(self):
+        api.set_chat_saved(True)
         api.chat("Hallo")
         first = self.history.current.id
         reply = api.chat("neu")
         self.assertTrue(reply["new_chat"])
         self.assertNotEqual(self.history.current.id, first)
         self.assertEqual(len(self.store.load(first).messages), 2)   # "neu" selbst wird nicht gespeichert
+        self.assertFalse(api.chat_saved())   # der neue ist temporär
 
     def test_delete_chat(self):
+        api.set_chat_saved(True)
         api.chat("Hallo")
         result = api.delete_chat(self.history.current.id)
         self.assertEqual(result, {"chats": [], "cleared": True})
@@ -197,6 +271,7 @@ class ChatApiTest(TempDirTest):
             api.delete_chat("x")
 
     def test_proactive_messages_land_in_the_running_chat(self):
+        api.set_chat_saved(True)
         api.chat("Hallo")
         with mock.patch.object(api, "_speak"):
             api.proactive_message()

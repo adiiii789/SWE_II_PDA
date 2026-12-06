@@ -6,6 +6,9 @@ deshalb "Modell" oder "Modell:Sprecher". Noch nicht heruntergeladene Stimmen lä
 PiperSynthesizer (backend/speech.py) beim ersten Vorlesen - das Formular sagt, wie groß sie sind.
 
 Neue Stimme: Eintrag in VOICES, Name wie im Katalog (python -m piper.download_voices).
+
+Dazu die Miku-Stimmen (backend/miku/voices.py, gespeichert als "miku:de" usw.): Edge-TTS + RVC über den eigenen
+Dienst in miku_tts/. Geht der nicht (nicht eingerichtet, offline), spricht die Standardstimme.
 """
 from __future__ import annotations
 
@@ -14,7 +17,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from collections.abc import Callable
+
 from backend.assistant.settings import VOICE_KEY, Choice, Setting, _cleaned, _merged
+from backend.miku.voices import MIKU_VOICES, MODEL as MIKU_MODEL
 from backend.preferences import PreferenceStore
 from backend.speech import Voice
 
@@ -59,10 +65,12 @@ def parse(value: str, default_model: str) -> tuple[str, str | None]:
 class VoiceSettings:
     """Liest und schreibt die Stimme im PreferenceStore; hält selbst keinen Zustand."""
 
-    def __init__(self, store: PreferenceStore, voice_dir: Path, default_model: str):
+    def __init__(self, store: PreferenceStore, voice_dir: Path, default_model: str,
+                 miku_installed: Callable[[], bool] = lambda: False):
         self.store = store
         self.voice_dir = voice_dir
         self.default_model = default_model
+        self.miku_installed = miku_installed   # Miku-Stimme eingerichtet? (backend/miku/services.py)
 
     def _settings(self) -> tuple[Setting, ...]:
         def label(option: VoiceOption) -> str:
@@ -70,17 +78,26 @@ class VoiceSettings:
             loaded = (self.voice_dir / f"{model}.onnx").exists()
             return option.label if loaded else f"{option.label} (lädt beim ersten Mal ≈ {option.size_mb} MB)"
 
+        miku_note = "" if self.miku_installed() else " (nicht eingerichtet: miku_tts/setup_tts.bat)"
         voices = (Choice(STANDARD, f"Standard ({self.default_model})"),
+                  *(Choice(f"{MIKU_MODEL}:{miku.language}", f"{miku.label}{miku_note}")
+                    for miku in MIKU_VOICES.values()),
                   *(Choice(option.value, label(option)) for option in VOICES))
         return (
             Setting("voice", "Stimme", "choice", STANDARD, voices,
-                    help="Gilt für Antworten und proaktive Meldungen. Nur mit Piper; sonst spricht die "
-                         "Systemstimme."),
+                    help="Gilt für Antworten und proaktive Meldungen, auch für Miku auf der Bühne und als "
+                         "Begleiter. Miku-Stimmen brauchen Internet (Edge-TTS) und den eigenen Dienst in "
+                         "miku_tts/; ohne sie spricht die Standardstimme. Piper läuft offline."),
             Setting("speed", "Tempo", "choice", "normal", (
                 Choice("langsam", "Langsam"),
                 Choice("normal", "Normal"),
                 Choice("schnell", "Schnell"),
             )),
+            Setting("volume", "Lautstärke", "number", 100, minimum=0, maximum=150, step=5, slider="%",
+                    help="Unabhängig von der Lautstärke in Windows - gilt fürs Vorlesen und für Miku "
+                         "(auf der Bühne und als Begleiter). Über 100 % wird lauter als die Stimme selbst."),
+            Setting("record_cue", "Ton beim Start der Spracheingabe", "bool", True,
+                    help="Kurzer Ton, sobald das Mikrofon zuhört - beim 🎤-Knopf und beim Sprach-Makro."),
         )
 
     def values(self) -> dict[str, Any]:
@@ -103,6 +120,15 @@ class VoiceSettings:
 
     def reset(self) -> None:
         self.store.set(VOICE_KEY, {})
+
+    def volume(self, values: Mapping[str, Any] | None = None) -> float:
+        """Lautstärke als Faktor (0 bis 1,5) - eingestellt oder aus values (Probe vor dem Speichern)."""
+        chosen = self.values() if values is None else {**self.values(), **_cleaned(self._settings(), values)}
+        return float(chosen["volume"]) / 100
+
+    def record_cue(self) -> bool:
+        """Beim Start der Spracheingabe einen Ton spielen?"""
+        return bool(self.values()["record_cue"])
 
     def voice(self, values: Mapping[str, Any] | None = None) -> Voice:
         """Die eingestellte Stimme - oder die aus values (Probe vor dem Speichern, wird geprüft)."""

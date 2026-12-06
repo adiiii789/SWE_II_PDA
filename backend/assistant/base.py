@@ -19,6 +19,9 @@ class AssistantReply:
     view: View | None = None   # TemplateView oder HtmlView; None = aktuelle Ansicht beibehalten
     attachments: tuple[Attachment, ...] = ()   # Dateien im Chat, z. B. Mail-Anhänge (backend/attachments.py)
     view_button: str | None = None              # öffnet die Ansicht erneut aus dem Chat
+    # Webseiten der Runde (web_fetch/web_search), beste zuerst - die erste einbettbare kommt aufs Board
+    # (backend/miku/web_page.py), wenn die Antwort keine eigene Ansicht hat
+    pages: tuple[str, ...] = ()
 
 
 @runtime_checkable

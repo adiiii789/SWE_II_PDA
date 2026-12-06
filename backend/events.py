@@ -41,6 +41,15 @@ COMPANION_READY = "companion_ready"
 # Der Begleiter wurde angeklickt und soll einmal ums Popup fahren (Modell-Option "click": "lap",
 # backend/companion_models.py) - backend/desktop/companion_window.py bewegt das Fenster
 COMPANION_LAP = "companion_lap"
+# Darstellung der Figur gewechselt (api.set_character_mode): {"mode": "internal" | "external"} -
+# backend/desktop/application.py passt Popup-Größe und Begleiter an, das Popup die Bühne (frontend/character.js)
+CHARACTER = "character"
+# Miku als Begleiter neben dem Popup meldet per notifyPython (frontend/miku/js/pda.js): {"kind": "ready"},
+# {"kind": "speaking", "value": bool}, {"kind": "abilities", "value": {...}} - das Popup routet damit die Stimme
+FIGURE = "figure"
+# Proaktive Meldung vorlesen, während die 3D-Figur die Stimme hat (api.set_figure_voice): {"text"} mit [aktionen] -
+# das Popup gibt sie der Figur (frontend/character.js)
+FIGURE_SAY = "figure_say"
 # Der Assistent ruft gerade ein Werkzeug auf (backend/assistant/tool_activity.py):
 # {"phase": "start" | "end", "tool", "label", "group", "error" (nur bei "end")}
 TOOL_ACTIVITY = "tool_activity"
@@ -50,6 +59,9 @@ SPEECH_OUTPUT = "speech_output"
 # Das Popup will das Vorlesen sofort anhalten (Stopp-Knopf, Escape) - per notifyPython, also auch
 # während ein Bridge-Aufruf (Sprachmodell) läuft; backend/desktop/application.py ruft api.stop_speaking()
 STOP_SPEAKING = "stop_speaking"
+# Sprach-Makro (backend/desktop/application.py, VoiceShortcut): {"state": "recording" | "transcribing" |
+# "thinking" | "idle"} - das Popup zeigt den Zustand am Mikrofon-Knopf und am Avatar
+VOICE_INPUT = "voice_input"
 
 
 class EventBus:

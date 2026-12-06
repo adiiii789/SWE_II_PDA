@@ -22,7 +22,8 @@ os.environ["PDA_ENV_FILE"] = str(_SANDBOX / ".env")
 os.environ["PDA_APP_DATA_DIR"] = str(_SANDBOX / "appdata")
 os.environ["PDA_LEGACY_MCP_ENV_FILE"] = str(_SANDBOX / "mcp_servers.env")   # nie die echte mcp_servers/.env
 for key in ("GEMINI_API_KEY", "PDA_ORS_KEY", "PDA_DB_CLIENT_ID", "PDA_DB_API_KEY", "PDA_TANKERKOENIG_KEY",
-            "PDA_ALPHAVANTAGE_KEY", "PDA_SMTP_PASSWORD", "PDA_IMAP_PASSWORD"):
+            "PDA_ALPHAVANTAGE_KEY", "PDA_SMTP_PASSWORD", "PDA_IMAP_PASSWORD", "ANTHROPIC_API_KEY", "OLLAMA_API_KEY",
+            "PDA_KLIPY_KEY"):
     os.environ.pop(key, None)
 
 from backend.speech import load_before_qt  # noqa: E402

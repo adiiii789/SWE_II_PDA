@@ -1,0 +1,78 @@
+{#- Treffer der Bilder- oder GIF-Suche (backend/integrations/media_search.py) als Raster.
+    Daten:
+      title   str                          Überschrift
+      kind    "image" | "gif"
+      source  str                          Quelle (DuckDuckGo, KLIPY)
+      items   [{id, src, title, size}]     src: Vorschaubild über den lokalen Miku-Server (mit Token)
+    Ein Klick schickt {action: "copy_media", id} ans Popup (frontend/popup.js), das kopiert das Original in die
+    Zwischenablage und antwortet mit {source: "eve-host", request, ok, message}. Titel stammen von fremden Seiten -
+    Jinja maskiert sie. -#}
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <style>
+{% include "theme.css" %}
+{% include "view.css" %}
+    .hint { margin: 6px 0 12px; font-size: 12px; color: var(--text-muted); }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); grid-gap: 10px; }
+    .tile { position: relative; margin: 0; padding: 0; border: var(--bw) solid var(--border); border-radius: 10px;
+            overflow: hidden; background: var(--surface-2, rgba(127,127,127,0.12)); cursor: pointer; height: 120px;
+            display: flex; align-items: center; justify-content: center; }
+    .tile img { max-width: 100%; max-height: 100%; display: block; }
+    .tile:hover { outline: 2px solid var(--accent); }
+    .tile .badge { position: absolute; left: 6px; bottom: 6px; padding: 2px 6px; border-radius: 6px; font-size: 11px;
+                   background: rgba(0,0,0,0.6); color: #fff; opacity: 0; transition: opacity 0.2s; }
+    .tile:hover .badge, .tile.done .badge, .tile.busy .badge { opacity: 1; }
+    .tile.done { outline: 2px solid #2bb673; }
+    .tile.failed { outline: 2px solid #d9534f; }
+    .empty { margin-top: 16px; color: var(--text-muted); }
+  </style>
+</head>
+<body>
+  <h2>{{ title }}</h2>
+  <p class="hint">Quelle: {{ source }} · Klick auf {{ "ein GIF" if kind == "gif" else "ein Bild" }}: in die Zwischenablage kopieren (dann z. B. mit Strg+V einfügen).</p>
+  {% if items %}
+  <div class="grid">
+    {% for item in items %}
+    <button type="button" class="tile" data-id="{{ item.id }}" title="{{ item.title }}{% if item.size %} · {{ item.size }}{% endif %}">
+      <img src="{{ item.src }}" alt="{{ item.title }}" loading="lazy" referrerpolicy="no-referrer">
+      <span class="badge">Kopieren</span>
+    </button>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="empty">Keine Treffer.</p>
+  {% endif %}
+  <script>
+{% include "view_size.js" %}
+EveViewSize.report({min: 160, ideal: 420, max: 0});
+(function () {
+  var pending = {}, next = 0;
+  document.addEventListener("click", function (event) {
+    var tile = event.target.closest(".tile");
+    if (!tile || tile.classList.contains("busy")) return;
+    var request = ++next;
+    pending[request] = tile;
+    tile.classList.remove("done", "failed");
+    tile.classList.add("busy");
+    tile.querySelector(".badge").textContent = "Lädt …";
+    window.parent.postMessage({source: "eve-view", action: "copy_media", id: tile.getAttribute("data-id"), request: request}, "*");
+  });
+  window.addEventListener("message", function (event) {
+    var data = event.data;
+    if (!data || data.source !== "eve-host" || !pending[data.request]) return;
+    var tile = pending[data.request];
+    delete pending[data.request];
+    tile.classList.remove("busy");
+    tile.classList.add(data.ok ? "done" : "failed");
+    tile.querySelector(".badge").textContent = data.ok ? "✓ Kopiert" : "Nicht kopiert";
+    if (data.message) tile.title = data.message;
+  });
+  document.querySelectorAll(".tile img").forEach(function (img) {
+    img.addEventListener("error", function () { img.style.visibility = "hidden"; });
+  });
+})();
+  </script>
+</body>
+</html>

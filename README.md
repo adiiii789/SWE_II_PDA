@@ -35,10 +35,14 @@ ein eigenes Claude-Abo. Werkzeuge kommen über das **Model Context Protocol (MCP
 | **Morning Assistant** | tägliches Briefing mit Terminen, Wetter, Aktienkursen und Songvorschlag |
 | **E-Mail, Kalender, Aufgaben** | Mails lesen, beantworten und senden; Google Kalender und Google Tasks verwalten (über den eigenen MCP-Server) |
 | **Proaktive Meldungen** | ein Wächter prüft Postfach, Aufgaben und Kalender und meldet sich von selbst |
-| **Sprache** | Spracheingabe (faster-whisper) und Vorlesen (Piper), beides lokal |
+| **Sprache** | Spracheingabe (faster-whisper) und Vorlesen (Piper, lokal) - oder mit Mikus eigener Stimme (Edge-TTS + RVC) |
+| **Miku (3D-Assistentin)** | Figur aus der MultifunctionalToolbar: **intern** als Bühne im Fenster (Raum, Board, Figur, Chat darüber) oder **extern** als Begleiter daneben; spricht, gestikuliert, läuft zum Board |
+| **Internet, Bilder, GIFs** | Websuche und Webseiten lesen (Seite erscheint auf der Anzeige), Bilder- und GIF-Suche mit Kopieren per Klick |
+| **Anzeige / Board** | Der Assistent zeigt selbst Tabellen, Listen und kleine Formulare (`show_on_board`); Antippen geht an ihn zurück |
+| **Timer und Pomodoro** | Countdown-Timer und Pomodoro-Phasen; am Ende meldet sich der Assistent |
 | **Einstellungen** | Antwortstil, Werkzeuge, Stimme, Reise, Zugangsdaten u. v. m. direkt im Popup |
-| **Gespeicherte Chats** | Gespräche werden automatisch gespeichert und lassen sich fortsetzen |
-| **Oberfläche** | zahlreiche Designs, Ladebildschirm, optionaler 3D-Begleiter neben dem Popup |
+| **Gespeicherte Chats** | Gespräche sind temporär; per Lesezeichen gespeicherte lassen sich später fortsetzen |
+| **Oberfläche** | zahlreiche Designs, Ladebildschirm, optionaler 3D-Begleiter neben dem Popup, Denkmodus 💭 |
 
 Die im Projektplan vorgesehenen drei **Fähigkeiten** sind Morning-Briefing, Weg zum nächsten Termin
 (Travel) und Organisation von Nachrichten und Terminen („Assistant²“). Umgesetzt sind der
@@ -73,6 +77,12 @@ py -3.12 -m venv .venv
 ```
 
 Danach kann auch `Start.bat` verwendet werden. Das Popup öffnet sich oberhalb des Symbols.
+
+**Autostart ohne Konsolenfenster:** Verknüpfung im Autostart-Ordner (`Win+R` → `shell:startup`) mit
+Ziel `<Projekt>\.venv\Scripts\pythonw.exe "<Projekt>\main.py"` und dem Projektordner als „Ausführen in“.
+Nicht direkt auf `main.py` verknüpfen: Das öffnet das Programm, das für `.py` eingetragen ist (oft die IDE oder
+ein Python ohne die Pakete der `.venv`). Ohne Konsole schreibt EVE ihr Protokoll nach
+`%APPDATA%\PersonalDigitalAgent\logs\eve.log` (Ausgaben und Absturzmeldungen: `eve-ausgabe.log`).
 
 ### PyCharm
 
@@ -170,7 +180,7 @@ setzt EVE beim Speichern `chmod 600`). Ältere Ablagen (`gemini-api-key.txt`,
 ### Sprache
 
 Rechts neben dem Eingabefeld startet 🎤 die Spracheingabe, ein zweiter Klick sendet die Nachricht,
-**Escape** bricht ab. Antworten auf gesprochene Nachrichten werden vorgelesen (Escape stoppt das
+**Escape** bricht ab. Ein kurzer Ton zeigt, dass das Mikrofon zuhört (abschaltbar unter ⚙ → Stimme). Antworten auf gesprochene Nachrichten werden vorgelesen (Escape stoppt das
 Vorlesen). Aufnahme, Spracherkennung und Sprachausgabe laufen lokal:
 
 - Spracherkennung: [faster-whisper](https://github.com/SYSTRAN/faster-whisper), Modell `small` (≈ 480 MB)
@@ -182,6 +192,12 @@ Aufnahme dauert deshalb länger. macOS fragt beim ersten Klick auf das Mikrofon 
 Aufnahmefreigabe (änderbar unter Systemeinstellungen → Datenschutz & Sicherheit → Mikrofon).
 Andere Größen und Stimmen über `PDA_WHISPER_MODEL` (`tiny`, `base`, `medium` …), `PDA_PIPER_VOICE`,
 `PDA_SPEECH_LANGUAGE` und `PDA_MAC_VOICE` (siehe [backend/config.py](backend/config.py)).
+
+**Sprach-Makro:** **Strg+Alt+Leertaste** (Windows) bzw. **⌘+⌥+Leertaste** (macOS) funktioniert auch bei
+geschlossenem Popup. Erster Druck: EVE hört zu (Startton; ohne Ton ein Hinweis am Symbol), zweiter Druck: die Frage geht ab
+(spätestens nach 60 Sekunden). Die Antwort meldet sich dann von selbst wie eine proaktive Meldung - das Popup
+öffnet sich mit Frage und Antwort im Chat, und sie wird vorgelesen. Anderes Kürzel: `PDA_VOICE_HOTKEY`
+(z. B. `Ctrl+Shift+F8`, leer = aus).
 
 Unter ⚙ Einstellungen → **Stimme** lassen sich die Piper-Stimme samt Tempo wählen und vorher
 anhören, darunter die Thorsten-Stimmen von Piper, auch die emotionale mit acht Sprechern.
@@ -341,6 +357,10 @@ EVE kann sich **von sich aus** melden. Zum Vorführen gibt es ein Test-Makro: **
 Meldung testen“. Das Sprachmodell formuliert dann eine kurze Meldung, das Popup öffnet sich von
 selbst, die Meldung erscheint mit 🔔 im Chat und wird vorgelesen. Man kann direkt darauf antworten.
 
+Läuft gerade ein Spiel oder Video im Vollbild, schiebt sich das Popup nicht darunter: Es erscheint ganz oben und ohne
+dem Spiel den Fokus zu nehmen (Vollbild-Spiele minimieren sich sonst gern) - auf dem Bildschirm mit dem Symbol oder,
+wenn das Spiel dort läuft, unten rechts auf einem anderen Bildschirm ([backend/desktop/foreground.py](backend/desktop/foreground.py)).
+
 Im Betrieb prüft ein **Wächter** ([backend/watcher.py](backend/watcher.py)) alle paar Minuten
 Postfach, Aufgaben und Kalender. Einstellbar unter **⚙ Einstellungen → Proaktive Meldungen**:
 
@@ -369,10 +389,115 @@ Windows: `%APPDATA%\PersonalDigitalAgent`, eigener Ort: `PDA_APP_DATA_DIR`).
 
 ### Gespeicherte Chats
 
-Jedes Gespräch wird automatisch gespeichert. Der Knopf **Chats** (links oben) zeigt alle Chats,
+Ein neues Gespräch ist **temporär**: Es verschwindet bei **＋ Neuer Chat**, beim Wechsel in einen anderen
+Chat und beim Beenden. Das **Lesezeichen** oben in der Chatleiste speichert den aktuellen Chat - ab dann
+auch jede weitere Nachricht darin; ein zweiter Klick macht ihn wieder temporär (er verschwindet aus der
+Liste, bleibt aber im Fenster). Unter ⚙ Einstellungen → **Chats** lässt sich stattdessen
+**„Alle Chats automatisch speichern“** einschalten. Der Knopf **Verlauf** im Eingabefeld blendet den
+Chatverlauf aus: Nur die Eingabe bleibt, die Ansicht bekommt den Platz - auf der Miku-Bühne verschwindet die
+Chat-Karte samt Hintergrund, die Figur ist frei zu sehen. Proaktive Meldungen erscheinen dann über der
+Eingabe. Eine neue Nachricht blendet den Verlauf wieder ein. Der Knopf **Chats** (links oben) zeigt alle gespeicherten Chats,
 zuletzt benutzte zuerst: Klick setzt einen Chat fort, **＋ Neuer Chat** (oder `neu`) beginnt einen
 neuen, der Papierkorb löscht ihn. Ab sechs Chats erscheint ein Suchfeld. Gespeichert wird lokal unter
 `chats/` im Datenordner (höchstens 100 Chats, eigener Ort: `PDA_CHATS_DIR`).
+
+### Miku: 3D-Assistentin intern oder extern
+
+Aus dem Projekt *MultifunctionalToolbar* (Plugin „3D Assistent“) übernommen: die Figur Miku mit Raum, Board,
+Animationen, Mimik, Lippensync und eigener Stimme. Miku ist eine der Figuren unter ⚙ → Begleiter → Figur (Standard).
+Nur mit ihr gibt es oben in der Kopfzeile den Schalter **Intern | Extern** (auch unter ⚙ → Begleiter). Wechselt man auf
+Miku, stellt EVE die Stimme auf eine Miku-Stimme um (falls eingerichtet); bei einer anderen Figur kommt die vorige
+Stimme zurück und die Darstellung wird „extern“.
+
+- **Intern:** Das Popup wird breiter und zur Bühne. Miku steht im 3D-Raum, rechts das Board - dort erscheinen alle
+  Ansichten (Kalender, Reiseplan, Morning-Briefing, Bildersuche, gelesene Webseiten). Der Chat liegt als Karte im
+  Streifen unter dem Board, „Chat groß“ zieht ihn hoch. Der Blick folgt dem Mauszeiger auch außerhalb des Fensters.
+  ☰ oben rechts in der Bühne öffnet Mikus Steuerung (Gesten, Clips, Raum, Licht, Stationen, Lautstärke).
+- **Extern:** Das Popup bleibt wie gewohnt; Miku steht als Begleiter daneben (Figur „Miku“ in ⚙ → Begleiter, dort
+  auch die bisherigen GLB-Figuren). Wohin sie geradeaus schaut, stellt ⚙ → Begleiter → „🎯 Blick des Begleiters
+  kalibrieren“ ein: danach die Maus 3 s lang dorthin halten (z. B. Bildschirmmitte oder Kamera). Auf der Bühne geht
+  das über ☰ → 👀 Blick.
+
+Antwortet der Assistent, spricht Miku die Antwort selbst (Ton im Viewer, der Mund folgt der Lautstärke) und führt
+dabei **Aktionen** aus, die das Sprachmodell in eckigen Klammern schreiben darf, z. B.
+`[geste.winken] Hallo! [station.Board Mitte] Hier siehst du den Plan.` Welche Gesten, Ausdrücke und Stationen es gibt,
+meldet die Figur selbst (`backend/miku/avatar.py`); Chat und Verlauf zeigen den Text ohne Aktionen. Ist keine Figur zu
+sehen, liest EVE wie bisher mit Piper vor.
+
+**Stimme:** Unter ⚙ → Stimme stehen neben Piper die Miku-Stimmen (Deutsch, Englisch, Japanisch): Edge-TTS (online)
+plus RVC (lokal), als eigener Dienst in [miku_tts/](miku_tts/) mit eigener venv - einmalig `miku_tts\setup_tts.bat`
+ausführen (≈ 1,4 GB) oder mit `PDA_MIKU_TTS_DIR` auf eine in der Toolbar eingerichtete Stimme zeigen. Ohne Internet
+oder ohne Dienst spricht Piper. Ist eine Miku-Stimme gewählt, lädt EVE sie schon beim Start im Hintergrund und wärmt sie
+einmal auf (`PDA_MIKU_TTS_PRELOAD=0` = erst beim ersten Sprechen). Proaktive Meldungen, Erinnerungen und Timer
+erscheinen erst, wenn ihr Ton fertig ist (höchstens 90 s, `SPEECH_PREPARE_TIMEOUT_S`): EVE erzeugt vorher genau die
+Sätze, die Miku anfordern wird ([backend/miku/speech_plan.py](backend/miku/speech_plan.py)) - sie spricht sofort.
+Hat Miku 30 Minuten nichts gesagt, beendet EVE den Stimmdienst und gibt so ≈ 600 MB RAM frei
+(`PDA_MIKU_TTS_IDLE_MIN`, `0` = nie). Er lädt wieder, sobald das Popup aufgeht - bis die Antwort kommt, ist er bereit -
+oder bevor eine proaktive Meldung erscheint.
+
+**Dateien:** Viewer in [frontend/miku/](frontend/miku/) (three.js, eigenes README), Modelle per **Git LFS**
+(`git lfs install`, dann `git lfs pull`). Der lokale Server [backend/miku/server.py](backend/miku/server.py) liefert
+nur diesen Ordner aus, nur auf 127.0.0.1 und mit Token für alles Dynamische (Stimme, Vorschaubilder, Einstellungen).
+`PDA_MIKU=0` schaltet Miku ganz ab. Der 3D-Raum „Arona room“ ist von C4_62195 (Sketchfab, CC BY 4.0).
+
+**Lizenz des Miku-Modells:** Die Figur (`frontend/miku/models/model.glb`) beruht auf **„Appearance Miku あぴミク“**
+von **ままま (mamamana)**, Physik-Setup von アラン・スミシー - <https://piapro.jp/t/KPU3>. Das Modell ist frei
+verwendbar, aber **nur für nicht-kommerzielle Zwecke**; der Name des Autors muss genannt werden. Bearbeiten ist im
+Rahmen der Piapro Character License (PCL) erlaubt. Appearance Miku © Angel Project/ASCII Media Works Inc.,
+Hatsune Miku © Crypton Future Media, Inc. (www.piapro.net). Wer EVE kommerziell nutzen will, muss Miku entfernen
+(`PDA_MIKU=0` und die Modelle aus dem Repository) oder vorher die Erlaubnis der Rechteinhaber einholen.
+
+### Internet, Bilder und GIFs, Anzeige, Timer
+
+- **Websuche:** MCP-Server `web` ([mcp_servers/web_server.py](mcp_servers/web_server.py)): `web_search` (DuckDuckGo
+  über ddgs, ohne Schlüssel) und `web_fetch` (Text einer Seite, nur öffentliche Adressen). Hat eine Antwort keine
+  eigene Ansicht, zeigt die Anzeige die gelesene Seite - an der Stelle, an der die Antwort steht, in einer Sandbox
+  ohne Skripte. Abschaltbar unter ⚙ → Begleiter.
+- **Bilder- und GIF-Suche:** `image_search` (DuckDuckGo) und `gif_search` (KLIPY, kostenloser Schlüssel unter
+  ⚙ → Zugangsdaten). Die Treffer erscheinen als Raster, ein Klick kopiert das Bild bzw. GIF in die Zwischenablage.
+  Vorschaubilder lädt EVE selbst (nur JPEG/PNG/GIF/WebP von öffentlichen Adressen); das Modell bekommt nur die Anzahl.
+- **Anzeige (Board):** Mit `show_on_board` bringt der Assistent Tabellen, Listen, Anleitungen und kleine Formulare
+  selbst auf die Anzeige. Knöpfe und Felder darin funktionieren: Antippen geht als Nachricht „Auf dem Board angetippt:
+  …“ an ihn. Das HTML des Modells läuft ohne Skripte und ohne Nachladen aus dem Netz (Content-Security-Policy).
+- **Timer und Pomodoro:** `timer_start`, `timer_status`, `timer_cancel`, `pomodoro_start`. Ist die Zeit um, meldet
+  sich EVE wie bei einer proaktiven Meldung und sagt den gewünschten Satz.
+
+### Qt-Plugins der Toolbar auf der Anzeige
+
+EVE lädt die Plugins der *MultifunctionalToolbar* direkt aus deren Ordner (`PDA_PLUGINS_DIR`, z. B.
+`C:\…\MultifunctionalToolbar\scripts`) - keine Kopie, neue oder geänderte Plugins gelten sofort
+([backend/plugins/](backend/plugins/)). Ohne den Ordner gibt es keine Plugins.
+
+- **Werkzeuge:** Was Plugins in `ASSISTANT_TOOLS` anbieten (Timer, Kalender, Dateisuche, Bilder- und GIF-Suche …),
+  bekommt der Assistent. Gleichnamige Werkzeuge des PDA (`timer_start`, `image_search`, `gif_search`) treten dann
+  zurück - die Plugins haben Vorrang. Umgekehrt beim Kalender: Ist der Google-Kalender angemeldet, treten die
+  Werkzeuge des Kalender-Plugins (lokale ICS-Datei) zurück und Termine kommen von Google
+  (`PLUGIN_TOOLS_REPLACED_BY_GOOGLE` in backend/config.py). **Rückfall:** EVE frischt alle 10 Minuten die Abos
+  des lokalen Kalenders auf (z. B. das iCal-Abo von Google, im Kalender über „Abo (URL)“ mit der privaten
+  iCal-Adresse eingetragen) - auch wenn sein Fenster zu ist - und prüft dabei, ob Google antwortet. Bricht die
+  Verbindung ab (Anmeldung abgelaufen, offline, Fehler), übernimmt der lokale Kalender mit dem zuletzt geladenen
+  Stand, bis Google wieder antwortet ([backend/plugins/calendar_sync.py](backend/plugins/calendar_sync.py),
+  `PDA_CALENDAR_SYNC_S`, 0 = aus). Dazu `show_plugin` („zeig mir den Kalender“, „öffne Minesweeper“) und
+  `toolbar_list_plugins`.
+- **Live auf der Anzeige:** Das bediente Plugin erscheint extern in der Anzeige, intern auf Mikus Board - als echtes
+  Qt-Fenster, das verdeckt unter dem Popup liegt. Die Anzeige zeigt laufend Bilder davon (10 pro Sekunde) und gibt
+  Maus und Rad zurück; nach einem Klick tippt man direkt hinein. ✕ nimmt es von der Anzeige, es läuft weiter (ein
+  Timer meldet sich trotzdem). Meldungen der Plugins (`services.say`, z. B. „Zeit ist um“) spricht EVE bzw. Miku.
+- Nicht geladen wird `3D Assistent.py` (das ist Miku selbst; `PDA_PLUGINS_EXCLUDE`). Plugins sind Python-Code aus
+  deinem Toolbar-Ordner und laufen im Prozess von EVE.
+
+### Weitere Sprachmodelle und Denkmodus
+
+Neben Gemini, lokalem Ollama und dem Claude-Abo stehen in der Modellauswahl, sobald der Schlüssel unter
+⚙ → Zugangsdaten steht:
+
+- **Ollama-Cloud** (`OLLAMA_API_KEY`, ollama.com/settings/keys) - große Modelle, die auf ollama.com laufen.
+- **Claude (API)** (`ANTHROPIC_API_KEY`, platform.claude.com; Paket `anthropic` aus requirements-claude.txt) -
+  `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5` (`PDA_CLAUDE_API_MODELS`). Die Werkzeuge laufen lokal.
+
+**💭 Denkmodus** neben der Modellauswahl: gründlichere, aber langsamere Antworten (Ollama-Modelle mit Denkmodus wie
+qwen3; bei Claude höherer Aufwand). Kleine lokale Modelle schreiben Werkzeuge manchmal als Text
+(`[web_search query="…"]`) - EVE führt sie dann trotzdem aus.
 
 ### Designs und 3D-Begleiter
 
@@ -423,6 +548,9 @@ mcp_servers.json        MCP-Server, deren Werkzeuge der Assistent nutzt
 .env.example            Vorlage für die .env (Keys und Zugangsdaten)
 mcp_servers/            eigene MCP-Server (eigene Prozesse): pda_server.py, Mail, Kalender, Tasks, Wetter/Börse
 frontend/               läuft im Browser: Popup, Einstellungen, Chats, Designs, Begleiter, Ladebildschirm
+  miku/                 Miku-Viewer aus der Toolbar (three.js, Raum, Board; Modelle per Git LFS)
+  character.js          Bühne (intern) bzw. Miku als Begleiter (extern) im Popup
+miku_tts/               Miku-Stimme: Edge-TTS + RVC als eigener Dienst mit eigener venv (setup_tts.bat)
   templates/            Jinja2-Templates für den Anzeigebereich
   models/               3D-Modelle für den Begleiter
 backend/                läuft in Python
@@ -433,6 +561,8 @@ backend/                läuft in Python
   proactive.py, watcher.py  proaktive Meldungen und Wächter
   speech.py             Spracheingabe und -ausgabe
   config.py, api_keys.py  Einstellungen, Keys aus der .env
+  miku/                 Miku: lokaler Server für den Viewer, Stimme, [aktionen], Anleitung für die Figur
+  plugins/              Qt-Plugins der Toolbar: Werkzeuge, Fenster live auf der Anzeige
   assistant/            Assistent: Modelle (Gemini, Ollama, Claude), Tool-Schleife, Befehle, Einstellungen
     skills/             Fähigkeiten: travel/ (Reise-Assistent), morning.py (Briefing)
   integrations/         externe Dienste: MCP-Client, Google Calendar, ORS, DB, VVS, Transitous, Wetter …
