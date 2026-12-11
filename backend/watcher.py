@@ -4,7 +4,7 @@ Ablauf (alle paar Minuten, Einstellungen: backend/proactive_settings.py):
   1. Die internen Werkzeuge watch_* des MCP-Servers liefern die Daten als JSON. Das Sprachmodell
      bekommt sie nicht angeboten. Beim Lesen bleiben Mails ungelesen.
   2. Daraus entstehen Findings: erst feste Regeln, bei Mails entscheidet dann das Sprachmodell.
-  3. Die Meldung läuft über denselben Weg wie das Test-Makro (backend/proactive.py).
+  3. Die Meldung läuft über denselben Weg wie das Kalender-Makro (backend/proactive.py).
 
 Fremder Text (Mails, Einladungen) ist auch hier nur Daten: Bei der Bewertung hat das Modell keine
 Werkzeuge und darf nur eine Liste von UIDs nennen. Im schlimmsten Fall kommt also eine Meldung zu

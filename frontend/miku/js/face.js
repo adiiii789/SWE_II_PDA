@@ -228,7 +228,9 @@ function updateBlink(dt) {
     }
   }
   // Hält ein Ausdruck die Augen schon (halb) geschlossen, nur den Rest blinzeln
-  setMorph(BLINK.morph, value * (1 - eyeClosedness));
+  // Im Schlaf (sleep.js) sind die Augen zu - unabhängig vom Ausdruck
+  const asleep = typeof sleepEyeClose === "function" ? sleepEyeClose() : 0;
+  setMorph(BLINK.morph, Math.max(value * (1 - eyeClosedness), asleep));
 }
 
 // --- Manueller Mund (Taste M, z. B. zum Testen) ----------------------------
@@ -242,6 +244,33 @@ window.addEventListener("keydown", (event) => {
   }
 });
 
+/* Mundform aus dem Klang (formants.js, voice.js: voiceVowel): Der Vokal, den man hört, ersetzt anteilig
+   (FORMANTS.mix x Sicherheit) die Form aus dem Text - so treffen die Lippen die Silben, auch wenn die Stimme
+   schneller oder langsamer spricht als geschätzt, und auch bei Text ohne Lautregeln (Japanisch).
+   Zischlaute (s, sch, f) zeigen die Zähne. Ist der Klang unklar, bleibt es bei der Form aus dem Text. */
+const _vowelShape = { A: 0, I: 0, U: 0, E: 0, O: 0 };
+function mixVowelFromVoice(target) {
+  const voc = typeof voiceVowel === "function" ? voiceVowel() : null;
+  if (!voc) return;
+  for (const key of Object.keys(_vowelShape)) _vowelShape[key] = 0;
+  let k;
+  if (voc.voiced) {
+    // Gibt der Text nichts her (keine Lautregeln, z. B. Japanisch), ist auch ein unsicherer Klang besser als
+    // der pauschal geöffnete Mund (updateFace) - dann zählt der Klang voll
+    const textSum = target.A + target.I + target.U + target.E + target.O;
+    k = textSum < 0.15 ? FORMANTS.mix : FORMANTS.mix * voc.confidence;
+    for (const [v, weight] of Object.entries(voc.weights)) {
+      for (const [m, val] of Object.entries(VISEMES[v.toLowerCase()].w)) _vowelShape[m] += val * weight;
+    }
+  } else if (voc.sibilance > FORMANTS.sibilant) {
+    k = FORMANTS.mix;
+    for (const [m, val] of Object.entries(VISEMES.teeth.w)) _vowelShape[m] += val;
+  } else {
+    return;
+  }
+  for (const key of Object.keys(target)) target[key] = target[key] * (1 - k) + _vowelShape[key] * k;
+}
+
 function updateFace(dt) {
   updateExpressions(dt);           // Mimik (expressions.js) - vor dem Blinzeln
   updateBlink(dt);
@@ -251,6 +280,7 @@ function updateFace(dt) {
   // Mundformen aus dem Text, Öffnung aus dem Audio; in Pausen geht der Mund zu.
   const env = typeof voiceEnvelope === "function" ? voiceEnvelope(dt) : null;
   if (env !== null) {
+    mixVowelFromVoice(target);       // Mundform aus dem Klang (formants.js), so sicher er ist
     const sum = target.A + target.I + target.U + target.E + target.O;
     const open = 0.3 + 0.7 * env;
     for (const key of Object.keys(target)) target[key] *= open;

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Vorhang links: wiegt sich leicht, bei offenem Fenster bauscht er sich (viewer.css: curtain-sway / curtain-wind).
+     Teil des gezeichneten Raums (js/room.js), frei bearbeitbar (z. B. Inkscape). Die viewBox ist die Lage im Raum (Koordinaten wie ein 1920 x 1080 großes Bild).
+     Bitte erhalten: id- und class-Angaben (Klicks, Animationen, Tageszeit) und <title> (Tooltip).
+     Farben mit Klasse stop-…/fill-…/stroke-… wechseln mit der Tageszeit: Hier steht die Farbe für den Tag,
+     Abend und Nacht stehen in css/viewer.css (#room.tod-evening / .tod-night). -->
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="580" viewBox="8 110 96 580" preserveAspectRatio="none">
+  <defs><linearGradient id="g-curtain-l" x1="0" y1="0" x2="1" y2="0">
+    <stop offset="0" stop-color="#ffffff" stop-opacity="0.95"/><stop offset="0.25" stop-color="#d8ecfb" stop-opacity="0.9"/>
+    <stop offset="0.5" stop-color="#ffffff" stop-opacity="0.95"/><stop offset="0.75" stop-color="#cfe6f9" stop-opacity="0.9"/>
+    <stop offset="1" stop-color="#f4faff" stop-opacity="0.95"/></linearGradient></defs>
+  <path d="M8 110 H92 Q84 300 96 470 Q104 600 84 690 H12 Q22 520 14 380 Q8 240 8 110 Z" fill="url(#g-curtain-l)"/>
+</svg>

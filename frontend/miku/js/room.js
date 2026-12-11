@@ -2,9 +2,10 @@
    Teil des 3D-Assistenten (siehe viewer.html für die Ladereihenfolge).
    Alle Dateien sind klassische Skripte und teilen sich den globalen Bereich.
 
-   Der Raum ist kein Bild, sondern wird hier gezeichnet (SVG, 1920 x 1080) und liegt
-   wie bisher das Hintergrundbild HINTER der 3D-Figur. Klicks gehen durch die Figur
-   hindurch auf den Raum (das 3D-Canvas lässt Mausklicks durch).
+   Der Raum ist eine Zeichnung aus SVG-Dateien (assets/room2d/, 1920 x 1080, frei bearbeitbar) und
+   liegt wie bisher das Hintergrundbild HINTER der 3D-Figur. Klicks gehen durch die Figur
+   hindurch auf den Raum (das 3D-Canvas lässt Mausklicks durch). Liegt ein 3D-Raum vor
+   (room3d.js), ersetzt er diese Zeichnung.
 
    Zum Anklicken:
      🪟 Fenster      auf/zu - bei offenem Fenster weht Wind (Vorhänge, Haare, Rock)
@@ -13,11 +14,14 @@
      🌤 Himmel        folgt der Tageszeit (Tag / Abend / Nacht), im Panel umschaltbar
      🪴 Pflanze      raschelt; nach ein paar Mal Gießen blüht sie
      🟩 Tafel        hinter dem Board: mit der Maus malen, Schwamm wischt
-     📺 Board        am Griff links zur Seite schieben (ziehen oder klicken) und zurück
+     📺 Board        Knopf links: Klick = Miku schiebt es weg (Clip Board_Schieben) bzw. holt es
+                     zurück (Board_Heranziehen); ziehen = Board rollt direkt mit der Maus.
+                     Aussehen: assets/board/board.png (STAGE.boardArt in stage.js)
 
    Von außen (z. B. aus Python per runJavaScript):
      setBoardAside(true/false)    Board rollt zur Seite / zurück
      pushBoard(true/false)        Miku läuft hin und schiebt es weg / zieht es heran
+     bringBoardForContent()       neuer Inhalt: Board zurückholen (ROOM.fetch), boardReady() wartet darauf
      setWindowOpen(true/false), setLamp(true/false), setDaytime("auto"|"day"|"evening"|"night")
      wipeChalkboard(), getRoomState()                                                     */
 
@@ -25,7 +29,10 @@ const ROOM = {
   talk: true,                   // Miku sagt etwas zu angeklickten Dingen (z. B. die Uhrzeit)
   boardReturnsOnContent: true,  // neuer Inhalt fürs Board holt ein weggeschobenes Board zurück
   slideSeconds: 1.25,           // so lange rollt das Board
-  floorY: 0.868,                // hier stehen die Rollen des Boards (Anteil der Raumhöhe)
+  // Board holen, weil etwas angezeigt werden soll: miku = sie holt es selbst (läuft hin, zieht, geht zurück),
+  // false = es rollt von allein. Tempo: walk = Laufen, clip = Board_Heranziehen (1 = normal, 2 = doppelt so
+  // schnell), slide = so lange rollt das Board (s). Was sie dazu sagt, spricht sie erst danach (actions.js).
+  fetch: { miku: true, walk: 1.8, clip: 1.5, slide: 0.9 },
   wind: 0.55,                   // Stärke des Winds bei offenem Fenster (wirkt auf physics.js)
   // Tageszeit nach der Uhr (Stunde, ab der sie gilt)
   hours: { day: 6, evening: 17, night: 20 },
@@ -43,7 +50,7 @@ const room = {
   daytime: "auto",                   // auto | day | evening | night
   boardAside: false,
   water: 0,                          // wie oft die Pflanze gegossen wurde
-  wind: 0, pushToken: 0, drag: null
+  wind: 0, pushToken: 0, pushing: false, fetching: null, drag: null
 };
 const ROOM_KEY = "a3d.room.v1", ROOM_FILE = "room_state.json";
 const roomEl = document.getElementById("room");
@@ -52,191 +59,85 @@ const boardUnit = document.getElementById("board-unit");
 const boardGrip = document.getElementById("board-grip");
 
 /* =========================================================================
-   Zeichnung. Koordinaten wie ein 1920 x 1080 großes Bild.
+   Zeichnung: SVG-Dateien in assets/room2d/ - frei bearbeitbar (z. B. Inkscape), Koordinaten wie ein
+   1920 x 1080 großes Bild.
    -------------------------------------------------------------------------
    WICHTIG für die Bildrate: Der Raum liegt unter dem 3D-Canvas, das 60x pro Sekunde
    neu gezeichnet wird. Alles, was sich im Raum DAUERND bewegt, darf deshalb nur eine
    kleine eigene Ebene sein, die der Browser bloß verschiebt (transform/opacity) -
    niemals ein Teil der großen Zeichnung, sonst wird sie jedes Bild neu gemalt
-   (gemessen: 28 statt 60 Bilder/s). Darum:
-     hinten   (.room-back)   Wand, Boden, Himmel, Tafel            - steht still
-     Wolken   (.room-sky)    drei kleine Ebenen, nur verschoben
-     vorne    (.room-front)  Fensterrahmen, Uhr, Schalter, Pflanze  - ändert sich nur bei Klick
-     Vorhänge (.curtain)     zwei kleine Ebenen, nur verzerrt
-     Zeiger   (#clock-hands) winzig, 1x pro Sekunde
+   (gemessen: 28 statt 60 Bilder/s). Darum je Ebene eine Datei:
+     hinten   (back.svg)          Wand, Boden, Himmel, Tafel            - steht still
+     Wolken   (cloud.svg)         dreimal, kleine Ebenen, nur verschoben
+     vorne    (front.svg)         Fensterrahmen, Uhr, Schalter, Pflanze  - ändert sich nur bei Klick
+     Vorhänge (curtain_*.svg)     zwei kleine Ebenen, nur verzerrt
+     Zeiger   (clock_hands.svg)   winzig, 1x pro Sekunde
+   Die viewBox der kleinen Ebenen ist ihre Lage im Raum; die Wolken ziehen durch die Fensterscheibe
+   (ROOM_ART.sky) in den Höhen und Größen aus ROOM_ART.clouds.
    Keine mix-blend-mode- oder filter-Effekte: Die erzwingen ebenfalls Neuzeichnen.
-   Farben stehen als CSS-Variablen in viewer.css (#room) - Tag/Abend/Nacht schalten nur die um.
+   Farben je Tageszeit: CSS-Variablen in viewer.css (#room). In den Dateien steht die Farbe für den Tag;
+   Elemente mit Klasse stop-…/fill-…/stroke-… bekommen die der aktuellen Tageszeit.
    ========================================================================= */
+const ROOM_ART = {
+  dir: "assets/room2d/",
+  back: "back.svg", front: "front.svg", cloud: "cloud.svg", hands: "clock_hands.svg",
+  curtains: { "curtain-l": "curtain_left.svg", "curtain-r": "curtain_right.svg" },   // Klasse -> Datei
+  sky: { x: 50, y: 134, w: 372, h: 502 },              // Fensterscheibe: dort ziehen die Wolken
+  clouds: [["cloud-a", 180, 1.0], ["cloud-b", 330, 0.7], ["cloud-c", 430, 1.25]]   // Klasse, Höhe (px), Größe
+};
 const em = v => (v / 19.2).toFixed(3) + "em";      // Zeichnungs-Pixel -> em (1em = 1 % der Raumbreite)
 
-function roomBackSvg() {
-  // Dielenfugen laufen auf einen Fluchtpunkt zu - gibt dem flachen Boden Tiefe
-  let planks = "";
-  for (let x = -1200; x <= 3200; x += 150) {
-    const x2 = 960 + (x - 960) * 1.39;
-    planks += `<line x1="${x}" y1="896" x2="${x2.toFixed(0)}" y2="1080"/>`;
+/** SVG-Datei laden -> <svg>-Element für diese Seite (null, wenn sie fehlt oder kaputt ist). */
+function loadRoomSvg(name) {
+  return fetch(ROOM_ART.dir + name)
+    .then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.text(); })
+    .then(text => {
+      const doc = new DOMParser().parseFromString(text, "image/svg+xml");
+      const svg = doc.documentElement;
+      if (!svg || svg.localName !== "svg" || doc.getElementsByTagName("parsererror").length) throw new Error("kein gültiges SVG");
+      return document.importNode(svg, true);
+    })
+    .catch(e => { console.warn("Raum: " + ROOM_ART.dir + name + " fehlt oder ist kaputt (" + e.message + ")"); return null; });
+}
+
+/** Kleine Ebene an ihre Stelle im Raum setzen - ihre viewBox ist das Rechteck im Raum (px der Zeichnung). */
+function placeRoomLayer(svg, className) {
+  const vb = svg.viewBox.baseVal;
+  if (className) svg.setAttribute("class", className);
+  Object.assign(svg.style, { left: em(vb.x), top: em(vb.y), width: em(vb.width), height: em(vb.height) });
+  return svg;
+}
+
+/** Alle Ebenen laden und in #room setzen (Reihenfolge = von hinten nach vorne). */
+async function buildRoomArt() {
+  const curtainClasses = Object.keys(ROOM_ART.curtains);
+  const files = [ROOM_ART.back, ROOM_ART.front, ROOM_ART.cloud, ROOM_ART.hands].concat(curtainClasses.map(c => ROOM_ART.curtains[c]));
+  const [back, front, cloud, hands, ...curtains] = await Promise.all(files.map(loadRoomSvg));
+  const parts = document.createDocumentFragment();
+  for (const [svg, cls] of [[back, "room-back"], [null, "sky"], [front, "room-front"]]) {
+    if (cls === "sky") {
+      const S = ROOM_ART.sky, sky = document.createElement("div");
+      sky.className = "room-sky";
+      Object.assign(sky.style, { left: em(S.x), top: em(S.y), width: em(S.w), height: em(S.h) });
+      if (cloud) {
+        const vb = cloud.viewBox.baseVal;
+        for (const [name, y, scale] of ROOM_ART.clouds) {
+          const c = cloud.cloneNode(true);
+          c.setAttribute("class", "cloud " + name);
+          Object.assign(c.style, { top: em(y - S.y), width: em(vb.width * scale), height: em(vb.height * scale) });
+          sky.appendChild(c);
+        }
+      }
+      parts.appendChild(sky);
+    } else if (svg) {
+      svg.setAttribute("class", cls);
+      svg.setAttribute("preserveAspectRatio", "none");    // füllt den Raum wie bisher
+      parts.appendChild(svg);
+    }
   }
-  const lamp = x => `
-    <g class="lamp" transform="translate(${x} 0)">
-      <rect x="-2" y="0" width="4" height="34" fill="#9aa9bd"/>
-      <path d="M-46 62 Q-40 30 0 30 Q40 30 46 62 Z" fill="#f7fafe" stroke="#b9c7d9" stroke-width="2"/>
-      <ellipse class="lamp-bulb" cx="0" cy="62" rx="44" ry="7"/>
-      <ellipse class="lamp-glow" cx="0" cy="96" rx="210" ry="110" fill="url(#lampGlow)"/>
-    </g>`;
-  const stars = [[70,170],[120,260],[180,150],[230,330],[300,210],[350,400],[395,170],[90,420],[260,480],[330,300],[150,360],[400,280]]
-    .map(([x, y], i) => `<circle cx="${x}" cy="${y}" r="${1.2 + (i % 3) * 0.6}"/>`).join("");
-  return `
-<svg class="room-back" viewBox="0 0 1920 1080" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">
-  <defs>
-    <linearGradient id="wallG" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="var(--wall-top)"/><stop offset="1" stop-color="var(--wall-bottom)"/></linearGradient>
-    <linearGradient id="skyG" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="var(--sky-top)"/><stop offset="0.75" stop-color="var(--sky-bottom)"/>
-      <stop offset="1" stop-color="var(--sky-horizon)"/></linearGradient>
-    <linearGradient id="floorG" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="var(--floor-top)"/><stop offset="1" stop-color="var(--floor-bottom)"/></linearGradient>
-    <linearGradient id="chalkG" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#2f6f5e"/><stop offset="1" stop-color="#245a4d"/></linearGradient>
-    <linearGradient id="shaftG" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="var(--sun)" stop-opacity="0.5"/><stop offset="1" stop-color="var(--sun)" stop-opacity="0"/></linearGradient>
-    <radialGradient id="lampGlow"><stop offset="0" stop-color="#fff3cf" stop-opacity="0.7"/>
-      <stop offset="1" stop-color="#fff3cf" stop-opacity="0"/></radialGradient>
-    <radialGradient id="bloomG"><stop offset="0" stop-color="var(--sun)" stop-opacity="0.45"/>
-      <stop offset="1" stop-color="var(--sun)" stop-opacity="0"/></radialGradient>
-  </defs>
-
-  <!-- Wand, Sockel, Boden -->
-  <rect width="1920" height="900" fill="url(#wallG)"/>
-  <line x1="0" y1="96" x2="1920" y2="96" stroke="var(--wall-line)" stroke-width="2" opacity="0.5"/>
-  <rect y="770" width="1920" height="130" fill="var(--panel)"/>
-  <rect y="764" width="1920" height="10" fill="var(--trim)"/>
-  <g stroke="var(--wall-line)" stroke-width="2" opacity="0.55">
-    ${Array.from({ length: 13 }, (_, i) => `<line x1="${i * 160}" y1="776" x2="${i * 160}" y2="880"/>`).join("")}
-  </g>
-  <rect y="896" width="1920" height="184" fill="url(#floorG)"/>
-  <g stroke="var(--floor-line)" stroke-width="2" opacity="0.6">${planks}
-    <line x1="0" y1="948" x2="1920" y2="948" opacity="0.5"/><line x1="0" y1="1020" x2="1920" y2="1020" opacity="0.5"/></g>
-  <rect y="880" width="1920" height="18" fill="var(--trim)"/>
-  <rect y="896" width="1920" height="3" fill="#00000022"/>
-
-  <!-- Deckenlampen (Klick auf den Schalter) -->
-  ${lamp(250)}${lamp(880)}${lamp(1500)}
-
-  <!-- Tafel an der Wand (hinter dem Board): gemalt wird auf dem Canvas #chalk darüber -->
-  <g id="chalkboard">
-    <rect x="648" y="173" width="1114" height="546" rx="6" fill="#c9a877" stroke="#a8875b" stroke-width="3"/>
-    <rect x="664" y="189" width="1082" height="512" fill="url(#chalkG)"/>
-    <g fill="none" stroke="#f4f7f2" stroke-width="4" stroke-linecap="round" opacity="0.75">
-      <path d="M720 620 q30 -40 60 0 t60 0 t60 0"/>
-      <path d="M1560 260 l26 52 l56 6 l-42 38 l12 56 l-52 -30 l-50 30 l12 -56 l-42 -38 l56 -6 z"/>
-    </g>
-    <text x="730" y="290" class="chalk-text" font-size="54">Heute:</text>
-    <text x="730" y="360" class="chalk-text" font-size="38">Mit der Maus malen ✎</text>
-    <rect x="648" y="719" width="1114" height="16" rx="3" fill="#b9966a"/>
-    <rect x="700" y="709" width="46" height="10" rx="3" fill="#ffffff"/><rect x="756" y="709" width="34" height="10" rx="3" fill="#ffd9e2"/>
-    <rect x="800" y="709" width="40" height="10" rx="3" fill="#cfefff"/>
-    <g class="hot" data-act="sponge"><title>Tafel wischen</title>
-      <rect x="1640" y="694" width="84" height="25" rx="5" fill="#f2c94c"/><rect x="1640" y="694" width="84" height="9" rx="4" fill="#5b7fb5"/></g>
-  </g>
-
-  <!-- Blick aus dem Fenster: Himmel, Sonne/Mond, Hügel (die Wolken ziehen als eigene Ebenen davor) -->
-  <rect x="50" y="134" width="372" height="502" fill="url(#skyG)"/>
-  <g class="stars" fill="#ffffff">${stars}</g>
-  <circle class="sun-halo" cx="330" cy="215" r="52"/><circle class="sun" cx="330" cy="215" r="34"/>
-  <g class="moon"><circle cx="310" cy="220" r="30" fill="#f4f1dc"/><circle cx="296" cy="212" r="27" fill="var(--sky-top)"/></g>
-  <path class="hills" d="M50 636 V560 q60 -40 120 -8 q50 -46 110 -6 q60 -30 142 6 V636 Z"/>
-  <path class="hills near" d="M50 636 V596 q90 -30 170 0 q90 -34 202 4 V636 Z"/>
-  <!-- Sonnenlicht fällt durchs Fenster auf Wand und Boden -->
-  <path class="shaft" d="M60 660 L436 660 L760 1080 L210 1080 Z" fill="url(#shaftG)"/>
-  <ellipse class="bloom" cx="236" cy="380" rx="420" ry="420" fill="url(#bloomG)"/>
-</svg>`;
-}
-
-function roomFrontSvg() {
-  return `
-<svg class="room-front" viewBox="0 0 1920 1080" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">
-  <defs><clipPath id="paneClip"><rect x="50" y="134" width="372" height="502" rx="4"/></clipPath></defs>
-  <!-- Fenster: Rahmen und Scheiben. Der rechte Flügel schiebt sich beim Öffnen nach links. -->
-  <g id="window" class="hot" data-act="window"><title>Fenster öffnen / schließen</title>
-    <rect x="50" y="134" width="372" height="502" fill="#ffffff" fill-opacity="0"/>
-    <g clip-path="url(#paneClip)">
-      <g class="sash-move">
-        <rect x="236" y="134" width="186" height="502" fill="#bfe3ff" opacity="0.18"/>
-        <path d="M262 150 L330 150 L250 320 L236 320 Z M360 150 L390 150 L300 350 L276 350 Z" fill="#ffffff" opacity="0.28"/>
-        <rect x="236" y="134" width="186" height="502" fill="none" stroke="#ffffff" stroke-width="12"/>
-        <rect x="244" y="370" width="8" height="46" rx="4" fill="#9fb3c8"/>
-      </g>
-    </g>
-    <rect x="50" y="134" width="186" height="502" fill="#bfe3ff" opacity="0.14"/>
-    <path d="M70 150 L130 150 L60 300 L50 300 L50 190 Z" fill="#ffffff" opacity="0.25"/>
-    <rect x="50" y="134" width="372" height="502" rx="4" fill="none" stroke="#ffffff" stroke-width="16"/>
-    <rect x="231" y="134" width="10" height="502" fill="#ffffff"/>
-    <rect x="50" y="380" width="186" height="8" fill="#ffffff"/>
-    <rect x="42" y="126" width="388" height="518" rx="8" fill="none" stroke="var(--frame-edge)" stroke-width="3"/>
-    <rect x="26" y="640" width="420" height="20" rx="5" fill="#ffffff" stroke="var(--frame-edge)" stroke-width="3"/>
-  </g>
-  <rect x="0" y="100" width="500" height="12" rx="6" fill="#dfe8f2" stroke="var(--frame-edge)" stroke-width="2"/>
-
-  <!-- Uhr (die Zeiger sind eine eigene kleine Ebene: #clock-hands) -->
-  <g id="clock" class="hot" data-act="clock"><title>Wie spät ist es?</title>
-    <circle cx="520" cy="58" r="42" fill="#ffffff" stroke="#3fb9d6" stroke-width="7"/>
-    <g stroke="#8fa3b8" stroke-width="3" stroke-linecap="round">
-      ${Array.from({ length: 12 }, (_, i) => `<line x1="520" y1="${i % 3 ? 24 : 22}" x2="520" y2="${i % 3 ? 28 : 31}" transform="rotate(${i * 30} 520 58)"/>`).join("")}
-    </g>
-  </g>
-
-  <!-- Lichtschalter -->
-  <g id="switch" class="hot" data-act="lamp"><title>Licht an / aus</title>
-    <rect x="505" y="236" width="30" height="46" rx="5" fill="#ffffff" stroke="var(--frame-edge)" stroke-width="2.5"/>
-    <rect class="switch-knob" x="513" y="243" width="14" height="18" rx="3" fill="#3fb9d6"/>
-  </g>
-
-  <!-- Pflanze -->
-  <g id="plant" class="hot" data-act="plant"><title>Pflanze gießen</title>
-    <g class="plant-leaves">
-      <path d="M100 800 Q60 720 30 690 Q80 700 104 770 Z" fill="#5cc48a"/>
-      <path d="M100 800 Q96 690 120 640 Q140 700 112 790 Z" fill="#49b37b"/>
-      <path d="M104 800 Q150 730 190 716 Q160 770 112 808 Z" fill="#6fd39a"/>
-      <path d="M98 800 Q70 760 44 760 Q70 790 100 812 Z" fill="#3fa56f"/>
-      <g class="flower"><circle cx="122" cy="640" r="9" fill="#ff9db5"/><circle cx="110" cy="632" r="9" fill="#ffb3c6"/>
-        <circle cx="134" cy="632" r="9" fill="#ffb3c6"/><circle cx="122" cy="624" r="9" fill="#ff9db5"/><circle cx="122" cy="633" r="6" fill="#ffe27a"/></g>
-    </g>
-    <path d="M62 800 H142 L132 900 H72 Z" fill="#ffffff" stroke="var(--frame-edge)" stroke-width="3"/>
-    <rect x="56" y="792" width="92" height="16" rx="6" fill="#3fb9d6"/>
-    <ellipse cx="102" cy="902" rx="52" ry="7" fill="#00000018"/>
-  </g>
-</svg>`;
-}
-
-/** Kleine, eigene Ebenen für alles, was sich dauernd bewegt (siehe oben). */
-function roomLayersHtml() {
-  const cloud = (cls, y, scale) => `
-    <svg class="cloud ${cls}" viewBox="0 0 202 78" style="top:${em(y - 134)};width:${em(202 * scale)};height:${em(78 * scale)}">
-      <ellipse cx="60" cy="40" rx="60" ry="26"/><ellipse cx="105" cy="30" rx="46" ry="30"/>
-      <ellipse cx="150" cy="42" rx="52" ry="24"/><ellipse cx="100" cy="52" rx="84" ry="18"/></svg>`;
-  const curtain = (cls, x, d) => `
-    <svg class="curtain ${cls}" viewBox="${x} 110 96 580" preserveAspectRatio="none"
-         style="left:${em(x)};top:${em(110)};width:${em(96)};height:${em(580)}">
-      <defs><linearGradient id="g-${cls}" x1="0" y1="0" x2="1" y2="0">
-        <stop offset="0" stop-color="#ffffff" stop-opacity="0.95"/><stop offset="0.25" stop-color="#d8ecfb" stop-opacity="0.9"/>
-        <stop offset="0.5" stop-color="#ffffff" stop-opacity="0.95"/><stop offset="0.75" stop-color="#cfe6f9" stop-opacity="0.9"/>
-        <stop offset="1" stop-color="#f4faff" stop-opacity="0.95"/></linearGradient></defs>
-      <path d="${d}" fill="url(#g-${cls})"/></svg>`;
-  return {
-    sky: `<div class="room-sky" style="left:${em(50)};top:${em(134)};width:${em(372)};height:${em(502)}">
-      ${cloud("cloud-a", 180, 1.0)}${cloud("cloud-b", 330, 0.7)}${cloud("cloud-c", 430, 1.25)}</div>`,
-    top: curtain("curtain-l", 8, "M8 110 H92 Q84 300 96 470 Q104 600 84 690 H12 Q22 520 14 380 Q8 240 8 110 Z") +
-         curtain("curtain-r", 398, "M400 110 H486 Q494 250 482 400 Q474 560 490 690 H416 Q398 590 408 460 Q416 300 400 110 Z") + `
-    <svg id="clock-hands" viewBox="478 16 84 84" style="left:${em(478)};top:${em(16)};width:${em(84)};height:${em(84)}">
-      <line id="clock-h" x1="520" y1="58" x2="520" y2="38" stroke="#2c3e55" stroke-width="5" stroke-linecap="round"/>
-      <line id="clock-m" x1="520" y1="58" x2="520" y2="28" stroke="#2c3e55" stroke-width="3.5" stroke-linecap="round"/>
-      <line id="clock-s" x1="520" y1="64" x2="520" y2="25" stroke="#ff6b8b" stroke-width="1.6" stroke-linecap="round"/>
-      <circle cx="520" cy="58" r="4" fill="#2c3e55"/></svg>`
-  };
-}
-function roomHtml() {
-  const layers = roomLayersHtml();
-  return roomBackSvg() + layers.sky + roomFrontSvg() + layers.top;
+  curtainClasses.forEach((cls, i) => { if (curtains[i]) parts.appendChild(placeRoomLayer(curtains[i], "curtain " + cls)); });
+  if (hands) { hands.id = "clock-hands"; parts.appendChild(placeRoomLayer(hands)); }
+  roomEl.appendChild(parts);
 }
 
 /* =========================================================================
@@ -280,7 +181,9 @@ function saveRoom() {
                                 boardAside: room.boardAside, water: room.water,
                                 place3d: typeof savedRoom3dPlace === "function" ? savedRoom3dPlace() : room.place3d,
                                 glint3d: typeof savedRoom3dGlint === "function" ? savedRoom3dGlint() : room.glint3d,
-                                light3d: typeof savedRoom3dLight === "function" ? savedRoom3dLight() : room.light3d });
+                                light3d: typeof savedRoom3dLight === "function" ? savedRoom3dLight() : room.light3d,
+                                furniture3d: typeof savedRoom3dFurniture === "function" ? savedRoom3dFurniture() : room.furniture3d,
+                                chair: room.chair || null });             // wo der Stuhl steht (chair.js)
   try { localStorage.setItem(ROOM_KEY, data); } catch (e) { /* egal */ }
   if (/^https?:$/.test(location.protocol))
     fetch(ROOM_FILE, { method: "POST", headers: { "Content-Type": "application/json" }, body: data }).catch(() => {});
@@ -297,6 +200,10 @@ function restoreRoom(v) {
   if (room.glint3d && typeof setRoom3dGlint === "function") setRoom3dGlint(room.glint3d, false);
   room.light3d = v.light3d || null;               // Licht im 3D-Raum (room3d.js)
   if (room.light3d && typeof setRoom3dLight === "function") setRoom3dLight(room.light3d, false);
+  room.furniture3d = v.furniture3d || null;       // Sättigung von Tischen und Stühlen (room3d.js)
+  room.chair = v.chair || null;                   // Stuhl stand noch im Raum (chair.js)
+  if (room.chair && typeof restoreChair === "function") restoreChair(room.chair);
+  if (room.furniture3d && typeof setRoom3dFurniture === "function") setRoom3dFurniture(room.furniture3d, false);
   applyRoomState();
   if (v.boardAside) setBoardAside(true, { instant: true, save: false });
 }
@@ -357,7 +264,8 @@ function setupChalkboard() {
   chalkEl.addEventListener("pointerdown", e => {
     chalkEl.setPointerCapture(e.pointerId);
     chalkLast = at(e);
-    document.getElementById("chalkboard").classList.add("used");   // Hinweistext ausblenden
+    const drawn = document.getElementById("chalkboard");
+    if (drawn) drawn.classList.add("used");                         // Hinweistext ausblenden
   });
   chalkEl.addEventListener("pointermove", e => {
     if (!chalkLast) return;
@@ -388,13 +296,16 @@ function wipeChalkboard() {
    transform verschoben - Lage und Größe "zu Hause" bleiben, wie stage.js sie setzt
    (boardHomeRect). Maße in em: 1em = 1 % der Raumbreite (stage.js setzt font-size).
    ========================================================================= */
-/** So weit rollt das Board nach rechts (in em): bis nur noch der Griff zu sehen ist. */
-function boardAsideEm() { return 100 - STAGE.board.left * 100 - 0.2; }
+/** So weit rollt das Board nach rechts (in em): bis nur noch der Knopf am rechten Rand zu sehen ist. */
+function boardAsideEm() {
+  const b = stageState.board || STAGE.board, knob = boardArtPart(STAGE.boardArt.knob);
+  const knobLeft = (b.left + knob.x * b.width) * 100, knobWidth = knob.w * b.width * 100;
+  return 100 - 0.3 - knobWidth - knobLeft;
+}
 
 function applyBoardOffset(em, animate) {
   boardUnit.classList.toggle("sliding", !!animate);
   boardUnit.style.setProperty("--dx", em.toFixed(3) + "em");
-  boardUnit.style.setProperty("--roll", (em / 0.75).toFixed(3) + "rad");     // Rollen drehen sich mit (Radius 0.75em)
 }
 
 /** Board zur Seite (true) oder zurück (false). opts.instant: ohne Animation. */
@@ -403,10 +314,11 @@ function setBoardAside(aside, opts = {}) {
   aside = !!aside;
   const changed = aside !== room.boardAside;
   room.boardAside = aside;
-  boardUnit.style.setProperty("--slide", ROOM.slideSeconds + "s");
+  boardUnit.style.setProperty("--slide", (opts.slide > 0 ? opts.slide : ROOM.slideSeconds) + "s");
   applyBoardOffset(aside ? boardAsideEm() : 0, !opts.instant);
   boardUnit.classList.toggle("aside", aside);
-  boardGrip.title = aside ? "Board zurückholen" : "Board zur Seite schieben (klicken oder ziehen)";
+  boardGrip.title = aside ? "Miku holt das Board zurück (klicken) - ziehen rollt es direkt"
+                           : "Miku schiebt das Board zur Seite (klicken) - ziehen rollt es direkt";
   if (changed && !opts.instant) {                   // leichtes Nachwippen am Ende der Fahrt
     boardUnit.classList.remove("settle"); void boardUnit.offsetWidth; boardUnit.classList.add("settle");
   }
@@ -416,9 +328,10 @@ function setBoardAside(aside, opts = {}) {
 }
 function toggleBoard() { setBoardAside(!room.boardAside); }
 
-/* Griff: klicken = umschalten, ziehen = Board folgt der Maus und rastet beim Loslassen ein */
+/* Knopf: klicken = Miku schiebt/zieht (pushBoard), ziehen = Board folgt der Maus und rastet beim Loslassen ein */
 function setupBoardGrip() {
   boardGrip.addEventListener("pointerdown", e => {
+    if (room.pushing) return;                       // Miku ist gerade dabei - nicht dazwischenfahren
     boardGrip.setPointerCapture(e.pointerId);
     const em = stageEl.getBoundingClientRect().width / 100;
     room.drag = { x: e.clientX, start: room.boardAside ? boardAsideEm() : 0, em, moved: false, cur: 0, v: 0, last: e.clientX };
@@ -439,7 +352,7 @@ function setupBoardGrip() {
     const d = room.drag;
     if (!d) return;
     room.drag = null;
-    if (!d.moved) { toggleBoard(); roomReact(boardGrip, { seconds: 2 }); return; }
+    if (!d.moved) { roomReact(boardGrip, { seconds: 1.5 }); pushBoard(!room.boardAside); return; }
     // Schwung entscheidet, sonst die nähere Seite
     const aside = Math.abs(d.v) > 3 ? d.v > 0 : d.cur > boardAsideEm() / 2;
     room.boardAside = !aside;                       // damit setBoardAside den Wechsel bemerkt (speichern, Nachwippen)
@@ -453,31 +366,79 @@ function setupBoardGrip() {
     die Hände das Board berühren, hier nachstellen: Bild der Berührung / letztes Bild des Clips. */
 const BOARD_MOVE_AT = { push: 0.34, pull: 0.38 };
 
+/** Wie weit die Hände beim Berühren vor der Figurmitte sind (Mitte zwischen beiden Händen, in Metern),
+    gemessen in den Clips Board_Schieben / Board_Heranziehen während des Drückens bzw. Ziehens. Danach
+    stellt sich Miku so hin, dass die Hände genau am Knopf liegen. Ändert sich in Blender, wie weit sie
+    greift, hier nachstellen: Hände zu weit im Board = größer, greift vor dem Knopf in die Luft = kleiner. */
+const BOARD_REACH = { push: 0.425, pull: 0.235 };
+
+/** Mitte des Knopfs (Fenster-px, waagerecht) - am Platz des Boards oder zur Seite gerollt. */
+function boardKnobScreenX(aside) {
+  const r = boardHomeRect(), k = boardArtPart(STAGE.boardArt.knob);
+  const x = r.left + (k.x + k.w / 2) * r.width;
+  return aside ? x + boardAsideEm() * stageEl.getBoundingClientRect().width / 100 : x;
+}
+
+/** Wo Miku zum Schieben (aside = true) bzw. Heranziehen steht (Anteil der Fensterbreite): Hände am Knopf.
+    Beim Schieben steht das Board noch an seinem Platz, beim Heranziehen ist es zur Seite gerollt. */
+function boardStandX(aside) {
+  const W = window.innerWidth, H = window.innerHeight;
+  const reachPx = (aside ? BOARD_REACH.push : BOARD_REACH.pull) / STAGE.character.viewHeight * H;
+  return clamp((boardKnobScreenX(!aside) - reachPx) / W, 0.04, 0.93);
+}
+
 /** Miku macht es selbst: läuft zum Board, schiebt es weg (true) bzw. zieht es heran (false)
     und geht zurück an ihren Platz. Ohne Figur/Board (schmales Layout) rollt es einfach so. */
-async function pushBoard(aside = true) {
+/** speed (optional, z. B. ROOM.fetch): { walk, clip } = Tempo (1 = normal), slide = Rollzeit des Boards in s.
+    Fertig (Promise true), wenn sie wieder an ihrem Platz steht; false = unterwegs abgebrochen. */
+async function pushBoard(aside = true, speed = {}) {
   aside = !!aside;
   if (aside === room.boardAside) return true;
   const token = ++room.pushToken;
+  room.pushing = true;
+  try { return await pushBoardSteps(aside, token, speed || {}); }
+  finally { if (token === room.pushToken) room.pushing = false; }
+}
+async function pushBoardSteps(aside, token, speed) {
   const wait = s => new Promise(r => setTimeout(r, s * 1000));
+  const tempo = speed.walk > 0 ? speed.walk : 1, slide = speed.slide;
   if (stageState.narrow || !modelRoot || !(idleEnabled || idleClipActive()) || !document.body.classList.contains("room-builtin")) {
-    setBoardAside(aside);
+    setBoardAside(aside, { slide });
     return true;
   }
-  const r = boardHomeRect(), W = window.innerWidth;
-  // Wegschieben: links neben dem Board. Heranziehen: weit rechts, das Board rollt hinter ihr vorbei.
-  const sx = aside ? r.left / W - 0.05 : Math.min(0.82, r.right / W - 0.12);
-  if (!await walkTo({ sx: clamp(sx, 0.06, 0.9), face: "right" }) || token !== room.pushToken) return false;
+  if (!await walkTo({ sx: boardStandX(aside), face: "right", tempo }) || token !== room.pushToken) return false;
   const name = aside ? "🫸 Schieben" : "🫷 Heranziehen";
-  const dur = playGesture(name) || GESTURES[name].dur;        // Clip Board_Schieben / Board_Heranziehen
+  const dur = playGesture(name, gestureNaturalDuration(name) / (speed.clip > 0 ? speed.clip : 1));
   const at = aside ? BOARD_MOVE_AT.push : BOARD_MOVE_AT.pull;
   await wait(dur * at);                                       // Board setzt sich in Bewegung, wenn die Arme drücken/ziehen
   if (token !== room.pushToken) return false;
-  setBoardAside(aside);
+  setBoardAside(aside, { slide });
   await wait(dur * (1 - at) + 0.2);
-  if (token === room.pushToken && !walk.target) goHome();
+  if (token !== room.pushToken || walk.target) return true;
+  await walkTo(Object.assign({}, findStation("Start"), { tempo }));    // zurück an ihren Platz
   return true;
 }
+
+/** Dauer einer Geste ohne Streckung: Clip aus Blender, sonst die Dauer aus gestures.js (s). */
+function gestureNaturalDuration(name) {
+  const clip = clipLibrary.clips[gestureClipName(name)];
+  return clip ? clip.clip.duration : GESTURES[name].dur;
+}
+
+/** Neuer Inhalt fürs Board, das gerade zur Seite gerollt ist: zurückholen (ROOM.fetch) - Miku holt es
+    selbst oder es rollt von allein. Sprechen wartet darauf (actions.js: boardReady).
+    force: auch wenn ROOM.boardReturnsOnContent aus ist (ein Plugin braucht das Board an seinem Platz). */
+function bringBoardForContent(force) {
+  if (!boardIsAside() || !(ROOM.boardReturnsOnContent || force)) return;
+  const f = ROOM.fetch || {};
+  if (!f.miku) { setBoardAside(false, { slide: f.slide }); return; }
+  if (room.fetching) return;
+  room.fetching = pushBoard(false, f)
+    .then(ok => { if (!ok && room.boardAside) setBoardAside(false, { slide: f.slide }); })   // abgebrochen: rollt allein
+    .finally(() => { room.fetching = null; });
+}
+/** Promise: erfüllt, sobald ein laufendes Board-Holen fertig ist (sofort, wenn keins läuft). */
+function boardReady() { return room.fetching || Promise.resolve(); }
 
 /* =========================================================================
    Pro Frame + Uhr
@@ -494,7 +455,10 @@ function updateRoom(dt) {
 let lastDaytime = null;
 function updateClock() {
   const d = new Date();
-  const set = (id, deg) => document.getElementById(id).setAttribute("transform", "rotate(" + deg.toFixed(1) + " 520 58)");
+  const set = (id, deg) => {
+    const hand = document.getElementById(id);       // fehlt, solange clock_hands.svg lädt (oder wenn es sie nicht gibt)
+    if (hand) hand.setAttribute("transform", "rotate(" + deg.toFixed(1) + " 520 58)");
+  };
   set("clock-h", (d.getHours() % 12 + d.getMinutes() / 60) * 30);
   set("clock-m", (d.getMinutes() + d.getSeconds() / 60) * 6);
   set("clock-s", d.getSeconds() * 6);
@@ -513,7 +477,7 @@ function buildRoomSection(panel) {
   push.title = "Miku läuft hin und schiebt das Board weg bzw. holt es zurück";
   const roll = document.createElement("button");
   roll.onclick = toggleBoard;
-  roll.title = "Board rollt von selbst (wie ein Klick auf den Griff links am Board)";
+  roll.title = "Board rollt von selbst, ohne Miku (wie Ziehen am Knopf links am Board)";
   const tod = document.createElement("button");
   const order = ["auto", "day", "evening", "night"], names = { auto: "Uhrzeit", day: "Tag", evening: "Abend", night: "Nacht" };
   tod.onclick = () => setDaytime(order[(order.indexOf(room.daytime) + 1) % order.length]);
@@ -546,7 +510,7 @@ function buildRoomSection(panel) {
   const builtin = !STAGE.background;                 // eigenes Hintergrundbild -> kein gezeichneter Raum
   document.body.classList.toggle("room-builtin", builtin);
   if (!builtin) return;
-  roomEl.innerHTML = roomHtml();
+  buildRoomArt().then(updateClock);                 // Zeichnung kommt aus assets/room2d/ (lädt nebenher)
   roomEl.addEventListener("click", e => {
     const hot = e.target.closest ? e.target.closest(".hot") : null;
     if (hot && ROOM_ACTIONS[hot.dataset.act]) ROOM_ACTIONS[hot.dataset.act](hot);

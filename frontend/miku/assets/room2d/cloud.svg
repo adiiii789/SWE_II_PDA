@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Wolke: zieht dreimal vor dem Himmel durchs Fenster (verschieden groß, room.js: ROOM_ART.clouds). Farbe je Tageszeit aus viewer.css (Variable cloud); Teile ohne eigene Füllung übernehmen sie.
+     Teil des gezeichneten Raums (js/room.js), frei bearbeitbar (z. B. Inkscape). Größe beliebig, das Seitenverhältnis der viewBox bleibt erhalten.
+     Bitte erhalten: id- und class-Angaben (Klicks, Animationen, Tageszeit) und <title> (Tooltip).
+     Farben mit Klasse stop-…/fill-…/stroke-… wechseln mit der Tageszeit: Hier steht die Farbe für den Tag,
+     Abend und Nacht stehen in css/viewer.css (#room.tod-evening / .tod-night). -->
+<svg xmlns="http://www.w3.org/2000/svg" width="202" height="78" viewBox="0 0 202 78" fill="#ffffff">
+  <ellipse cx="60" cy="40" rx="60" ry="26"/><ellipse cx="105" cy="30" rx="46" ry="30"/>
+  <ellipse cx="150" cy="42" rx="52" ry="24"/><ellipse cx="100" cy="52" rx="84" ry="18"/>
+</svg>

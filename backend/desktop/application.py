@@ -11,7 +11,7 @@ from typing import Any
 from PyQt5.QtCore import QRect, QUrl, QUrlQuery
 from PyQt5.QtWidgets import QApplication
 
-from backend import api, api_keys, config
+from backend import api, api_keys, config, proactive
 from backend.assistant.skills import start_triggers
 from backend.bridge.function_registry import FunctionRegistry
 from backend.companion_models import is_model, model_entry
@@ -273,18 +273,18 @@ class Application:
         self.tray.quit_requested.connect(qt_app.quit)
         self.tray.show()
 
-        # Proaktive Meldungen: Test-Makro (Tastenkürzel) und Tray-Menü lösen die Vorführung aus.
+        # Proaktive Meldungen: Das Tastenkürzel zeigt den Kalender von heute, das Tray-Menü die Vorführung.
         self.proactive = ProactiveTrigger()
         self.hotkey = GlobalHotkey(config.PROACTIVE_HOTKEY)
-        self.hotkey.triggered.connect(self.proactive.fire)
-        self.tray.proactive_test_requested.connect(self.proactive.fire)
+        self.hotkey.triggered.connect(lambda: self.proactive.fire(proactive.CALENDAR))
+        self.tray.proactive_test_requested.connect(lambda: self.proactive.fire(proactive.DEMO))
         open_when_page_loaded(self.popup)   # beim Start mit dem Ladebildschirm öffnen
         self.tray.messageClicked.connect(self.popup.show_requested.emit)
         # Sprach-Makro: Frage einsprechen, ohne das Popup zu öffnen - die Antwort meldet sich von selbst
         self.voice = VoiceShortcut(hint=self.voice_hint, listening_hint=lambda: not api._record_cue_on())
         self.voice_hotkey = GlobalHotkey(config.VOICE_HOTKEY)
         self.voice_hotkey.triggered.connect(self.voice.press)
-        shortcuts = [f"Test-Meldung: {config.PROACTIVE_HOTKEY}"] if self.hotkey.registered else []
+        shortcuts = [f"Kalender: {config.PROACTIVE_HOTKEY}"] if self.hotkey.registered else []
         if self.voice_hotkey.registered:
             shortcuts.append(f"Sprechen: {config.VOICE_HOTKEY}")
         if shortcuts:

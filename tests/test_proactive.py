@@ -6,11 +6,20 @@ from unittest import mock
 from backend import api, proactive
 from backend.assistant import AssistantReply, ProactiveAssistant
 from backend.assistant.commands import CommandAssistant
+from backend.assistant.tools import ToolResult
 from backend.events import ASSISTANT_MESSAGE, PROACTIVE_NOTICE, EventBus, events
 from backend.views import TemplateView
 
 FIXED_NOW = datetime.datetime(2026, 11, 2, 14, 5)
 OCCASION = proactive.Occasion("Titel", "Sag Hallo", "Ersatztext", "Test")
+# So liefert list_calendar_events (mcp_servers/google_calendar.py) die Termine von heute
+CALENDAR_DATA = {"type": "calendar", "start": "2026-11-02", "days": 1, "query": "", "more": False, "events": [
+    {"title": "Frühstück", "start": "2026-11-02T08:00:00+01:00", "end": "2026-11-02T09:00:00+01:00", "all_day": False},
+    {"title": "Zahnarzt", "start": "2026-11-02T16:30:00+01:00", "end": "2026-11-02T17:00:00+01:00", "all_day": False},
+    {"title": "Meeting", "start": "2026-11-02T14:00:00+01:00", "end": "2026-11-02T15:00:00+01:00", "all_day": False},
+    {"title": "Urlaub", "start": "2026-11-02", "end": "2026-11-03", "all_day": True},
+]}
+CALENDAR_TEXT = "Termine von Mo 02.11. bis Mo 02.11.: Frühstück, Meeting, Zahnarzt, Urlaub"
 
 
 class Announcer:
@@ -57,6 +66,50 @@ class ComposeTest(unittest.TestCase):
     def test_fallback_for_assistant_without_announce(self):
         self.assertNotIsInstance(CommandAssistant(), ProactiveAssistant)
         self.assertEqual(compose(CommandAssistant()).text, "Ersatztext")
+
+
+class CalendarOccasionTest(unittest.TestCase):
+    def setUp(self):
+        # Zeiten in den Daten haben +01:00 - die Tests rechnen in dieser Zone, egal wo sie laufen
+        local = mock.patch.object(proactive, "_local", side_effect=lambda moment: moment.replace(tzinfo=None))
+        local.start()
+        self.addCleanup(local.stop)
+
+    def test_model_says_what_is_left_and_the_day_view_comes_along(self):
+        occasion = proactive.calendar_occasion(CALENDAR_TEXT, CALENDAR_DATA, FIXED_NOW)
+        assistant = Announcer("Gleich ist dein Meeting.")
+        reply = proactive.compose(assistant, occasion)
+        self.assertEqual(reply.text, "Gleich ist dein Meeting.")
+        self.assertIn(CALENDAR_TEXT, assistant.instructions[0])
+        self.assertIn("14:05 Uhr", assistant.instructions[0])
+        self.assertEqual(reply.view.template, "dashboard")
+        self.assertEqual(reply.view.data["components"][0]["kind"], "day")
+        self.assertEqual(reply.view_button, "Kalender anzeigen")
+
+    def test_without_model_the_upcoming_events_are_listed(self):
+        occasion = proactive.calendar_occasion(CALENDAR_TEXT, CALENDAR_DATA, FIXED_NOW)
+        reply = proactive.compose(None, occasion)
+        # Frühstück ist vorbei, das Meeting läuft noch, sortiert nach Uhrzeit, ganztägige am Ende
+        self.assertEqual(reply.text, "Heute steht noch an: 14:00 Uhr: Meeting; 16:30 Uhr: Zahnarzt; ganztägig: Urlaub.")
+        self.assertEqual(reply.view.template, "dashboard")
+
+    def test_empty_day(self):
+        data = {**CALENDAR_DATA, "events": []}
+        occasion = proactive.calendar_occasion("Keine Termine", data, FIXED_NOW)
+        self.assertEqual(occasion.fallback, "Heute steht in deinem Kalender nichts mehr an.")
+        self.assertIsNotNone(occasion.view)
+
+    def test_unreachable_calendar_says_why(self):
+        occasion = proactive.calendar_occasion("Google-Anmeldung abgelaufen", None, FIXED_NOW)
+        self.assertEqual(occasion.title, "Kalender nicht erreichbar")
+        self.assertIn("Google-Anmeldung abgelaufen", proactive.compose(None, occasion).text)
+
+    def test_briefing_keeps_its_short_chat_text(self):
+        occasion = proactive.Occasion("Guten Morgen", "", "Langer Text", "Test", view=TemplateView("morning", {}),
+                                      chat_text="Kurz")
+        assistant = Announcer("nicht gefragt")
+        reply = proactive.compose(assistant, occasion)
+        self.assertEqual((reply.text, reply.view_button, assistant.instructions), ("Kurz", "Briefing anzeigen", []))
 
 
 class AnnounceTest(unittest.TestCase):
@@ -121,6 +174,23 @@ class ApiProactiveMessageTest(unittest.TestCase):
         with mock.patch.object(api.config, "PROACTIVE_SPEAK", True), self.assertLogs("backend.api", "ERROR"):
             message = api.proactive_message("demo")
         self.assertTrue(message["proactive"])
+
+    def test_calendar_shortcut_shows_todays_calendar(self):
+        tool = mock.Mock(return_value=ToolResult(CALENDAR_TEXT, data=CALENDAR_DATA))
+        with mock.patch.object(api, "_watch_tool", tool), mock.patch.object(api.config, "PROACTIVE_SPEAK", False):
+            message = api.proactive_message(proactive.CALENDAR)
+        tool.assert_called_once_with("list_calendar_events", {"days": 1})
+        self.assertEqual(message["title"], proactive.CALENDAR_TITLE)
+        self.assertEqual(message["view_button"], "Kalender anzeigen")
+        self.assertIn("Zahnarzt", message["html"])
+        self.assertEqual([name for name, _ in self.received], [ASSISTANT_MESSAGE, PROACTIVE_NOTICE])
+
+    def test_calendar_shortcut_without_calendar(self):
+        # CommandAssistant (Tests) hat keine Werkzeuge - die Meldung sagt das, statt still nichts zu tun
+        with mock.patch.object(api.config, "PROACTIVE_SPEAK", False):
+            message = api.proactive_message(proactive.CALENDAR)
+        self.assertEqual(message["title"], "Kalender nicht erreichbar")
+        self.assertIn("keine Werkzeuge", message["text"])
 
     def test_finished_reply_keeps_its_view(self):
         # z. B. die Reise-Erinnerung: eigener Text und eigene Ansicht, nicht vom Sprachmodell formuliert

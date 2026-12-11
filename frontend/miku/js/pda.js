@@ -47,6 +47,7 @@ function pdaSendUserMessage(text) {
 /** Geste per englischem Namen (GESTURE_ALIASES in actions.js) - ohne laufendes Sprechen abzubrechen. */
 function pdaGesture(alias) {
   if (!PDA.ready || PDA.saying || typeof GESTURES === "undefined") return;
+  if (typeof chairNeedsStandUp === "function" && chairNeedsStandUp()) return;   // sitzt: nicht dafür aufstehen
   const offered = Object.keys(GESTURES).filter(n => !GESTURES[n].internal);
   const name = findBest(GESTURE_ALIASES[alias] || alias, offered);
   if (name) playGesture(name);
@@ -57,7 +58,7 @@ function pdaGesture(alias) {
 function pdaShowView(html) {
   html = String(html || "");
   boardPlugin.active = false;
-  if (html && html !== boardContent && boardIsAside() && ROOM.boardReturnsOnContent) setBoardAside(false);
+  if (html && html !== boardContent) bringBoardForContent();     // weggerolltes Board holen (room.js)
   boardContent = html;
   boardEl.classList.toggle("empty", !html);
   boardFrame.removeAttribute("src");
@@ -101,6 +102,8 @@ function pdaState(state) {
 
 function pdaHandle(message) {
   if (!message || typeof message !== "object") return;
+  // Alles außer Mauszeiger und Lautstärke heißt: im Popup ist etwas los (chair.js: Zeit bis zum Hinsetzen)
+  if (message.kind !== "pointer" && message.kind !== "volume" && typeof noteActivity === "function") noteActivity();
   switch (message.kind) {
     case "say": pdaSay(String(message.text || "")); break;
     case "stop": pdaStop(); break;
@@ -165,6 +168,15 @@ function pdaLayout() {
   setInterval(pdaReportSpeaking, 150);
   waitForFigure(60000).then(() => {
     PDA.ready = morphMeshes.length > 0;
-    pdaPost("ready", { figure: PDA.ready, abilities: PDA.ready ? avatarAbilities() : null });
+    let sent = PDA.ready ? avatarAbilities() : null;
+    pdaPost("ready", { figure: PDA.ready, abilities: sent });
+    if (!PDA.ready) return;
+    // Szene ändert sich (Miku läuft woanders hin, Board rollt weg, neuer Inhalt): neu melden, damit die
+    // Anleitung fürs Modell stimmt (avatar.py). Das Popup gibt es nur bei einer Änderung weiter.
+    let last = JSON.stringify(sent);
+    setInterval(() => {
+      const now = avatarAbilities(), key = JSON.stringify(now);
+      if (key !== last) { last = key; pdaPost("ready", { figure: true, abilities: now }); }
+    }, 1000);
   });
 })();

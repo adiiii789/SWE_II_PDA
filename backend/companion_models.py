@@ -1,4 +1,4 @@
-"""3D-Modelle für den Begleiter (frontend/companion.js): alle .glb/.gltf in frontend/models.
+"""3D-Modelle für den Begleiter (frontend/companion.js): alle .glb/.gltf in frontend/miku/assets/models/figures.
 
 Neben einem Modell kann eine gleichnamige .json liegen, die es anpasst (alles optional):
 

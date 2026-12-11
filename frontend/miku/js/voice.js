@@ -139,7 +139,9 @@ function voiceAudio() {
     voice.gain.gain.value = VOICE.volume;
     voice.analyser = voice.ctx.createAnalyser();
     voice.analyser.fftSize = 1024;
+    voice.analyser.smoothingTimeConstant = 0.3;    // Spektrum für die Vokale (formants.js): kaum nachziehen
     voice.data = new Float32Array(voice.analyser.fftSize);
+    voice.freq = new Float32Array(voice.analyser.frequencyBinCount);
     voice.gain.connect(voice.analyser);
     voice.analyser.connect(voice.ctx.destination);
   }
@@ -284,7 +286,30 @@ function voiceEnvelope(dt) {
   const rms = Math.sqrt(sum / voice.data.length) / Math.max(VOICE.volume, 0.05);
   const level = clamp((rms - 0.01) / 0.12, 0, 1);
   voice.env += (level - voice.env) * (1 - Math.exp(-(level > voice.env ? 30 : 12) * dt));  // schnell auf, langsamer zu
+  // Vokal aus dem Klang (formants.js) - nur wenn etwas zu hören ist
+  if (typeof analyzeVoiceSpectrum === "function" && FORMANTS.enabled && level > 0.04) {
+    voice.analyser.getFloatFrequencyData(voice.freq);
+    voice.vowel = analyzeVoiceSpectrum(voice.freq, voice.ctx.sampleRate, voice.vowel);
+    voice.vowelLive = true;
+  } else {
+    voice.vowelLive = false;
+  }
   return voice.env;
+}
+
+/** Was der Klang gerade sagt (formants.js): {voiced, weights, confidence, sibilance, f1, f2} - oder null
+    (kein Audio, leise, abgeschaltet). Für face.js. */
+function voiceVowel() {
+  return voice.source && voice.vowelLive && voice.vowel ? voice.vowel : null;
+}
+/** Zum Nachsehen in der Konsole beim Sprechen: welche Formanten, welcher Vokal. */
+function voiceVowelInfo() {
+  const v = voiceVowel();
+  if (!v) return "kein Klang";
+  if (!v.voiced) return "kein Vokal (Zischlaut " + Math.round(v.sibilance * 100) + " %)";
+  const best = Object.entries(v.weights).sort((a, b) => b[1] - a[1])[0];
+  return "F1 " + Math.round(v.f1) + " Hz, F2 " + Math.round(v.f2) + " Hz -> " + best[0].toLowerCase() +
+         " (" + Math.round(best[1] * 100) + " %, sicher " + Math.round(v.confidence * 100) + " %)";
 }
 
 /* ---- Panel-Abschnitt "🔊 Stimme" (steht unter "Darstellung"/"Blick") ---- */
@@ -318,6 +343,7 @@ function buildVoiceSection(panel) {
     speak((current && current.sample) || "Hello! I am Hatsune Miku. Nice to meet you!");
   };
   add(test);
+  add(makeToggle("Mundform aus der Stimme", () => FORMANTS.enabled, on => { FORMANTS.enabled = on; }));
   const status = document.createElement("div");
   status.style.cssText = "font-size:1.2vh;opacity:0.7;margin:0.2vh 0 0.6vh 0;";
   add(status);

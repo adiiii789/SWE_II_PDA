@@ -5,9 +5,10 @@
 > (`?mode=companion`, „extern“). Ausgeliefert wird er vom lokalen Server `backend/miku/server.py`; die Verbindung
 > zum Popup steht in `js/pda.js` (Gegenstück `frontend/character.js`). Chat, Sprachmodell, Spracheingabe und die
 > Wahl der Stimme übernimmt EVE - Abschnitte unten zum Panel „🤖 KI-Assistent“, zu `3D Assistent.py`,
-> Plugins auf dem Board und zur Blender-Pipeline (`_a3d/blender/`, liegt nur in der Toolbar) gelten nur dort.
+> Plugins auf dem Board gelten nur dort. Die Blender-Skripte (`_a3d/blender/`) liegen in der Toolbar; für diesen
+> Viewer und die .blend hier startet man sie über `bake/bake_pda.py` (siehe „Viewer-Animationen nach Blender übertragen“).
 > Die Einstellungen des Viewers (Blick, Stationen, Raum, Lautstärke) speichert EVE unter
-> `%APPDATA%\PersonalDigitalAgent\miku`. Modelle (`models/`) liegen per Git LFS im Repository; der Raum
+> `%APPDATA%\PersonalDigitalAgent\miku`. Modelle (`assets/models/`) liegen per Git LFS im Repository; der Raum
 > „Arona room“ ist von C4_62195 (Sketchfab, CC BY 4.0).
 
 Der Viewer liegt in `scripts/_a3d/viewer/` (Übersicht aller Teile: `../README.md`). Das Plugin `3D_Assistent.py` steuert nur noch die Popup-Größe (`POPUP_WIDTH`, `POPUP_HEIGHT`) und dass das schmale Popup durchsichtig ist (`POPUP_TRANSPARENT`: ohne Popup-Hintergrund und ohne Bild, nur Figur und Chat).
@@ -16,10 +17,20 @@ Der Viewer liegt in `scripts/_a3d/viewer/` (Übersicht aller Teile: `../README.m
 _a3d/viewer/
 ├── viewer.html        Grundgerüst: Panel, Chat, lädt CSS und Skripte
 ├── css/viewer.css     Aussehen von Panel, Chat, Raum und Board
-├── assets/            alte Hintergrundbilder (nur noch für `STAGE.background`, siehe unten)
-├── board/             Inhalte fürs Smartboard (start.html = Startseite)
+├── assets/            ALLE Bilder und Modelle
+│   ├── models/
+│   │   ├── miku/      model.glb (das Modell) + AppearanceMikuBlenderV2.blend (Quelle, mit Stuhl und Zeigestock)
+│   │   ├── room/      3D-Raum ("Arona room.glb"; textures/ = Sketchfab-Reste, die GLB hat sie eingebettet)
+│   │   └── figures/   Figuren für den Begleiter des PDA (.glb + gleichnamige .json)
+│   ├── board/         board.png: Aussehen des Boards, board_mask.png: Bildfläche, Teile davor, Knopf (STAGE.boardArt)
+│   ├── sky/           Himmel des 3D-Raums je Tageszeit (day/evening/night.png), frei bearbeitbar
+│   ├── room2d/        der gezeichnete Raum als SVG (Wand, Fenster, Uhr, Pflanze, Wolken, Vorhänge), frei bearbeitbar
+│   ├── effects/       water_glint.png (Lichtnetz auf dem Wasser), ground_shadow.png (Schatten unter der Figur),
+│   │                  zzz.svg ("Z" über dem Kopf, wenn sie schläft)
+│   └── backgrounds/   alte Hintergrundbilder (nur noch für `STAGE.background`, siehe unten)
+├── board/             Inhalte fürs Smartboard (HTML-Seiten, start.html = Startseite) - das Aussehen: assets/board/
+├── bake/              Animationen nach Blender übertragen: bake.html/bake.js (Aufnahme), bake_pda.py (Start)
 ├── vendor/            three.js r147 (lokal, damit es ohne Internet läuft)
-├── models/model.glb   das Modell
 └── js/
     ├── toon-shader.js Anime-Shader: TOON_STYLES (Farben, Sättigung), Materialgruppen, Licht, GLOW (Leuchten nachts)
     ├── bloom.js       Lichthof um Leuchtendes (nachts): zweiter Durchgang, weichzeichnen, addieren
@@ -33,9 +44,14 @@ _a3d/viewer/
     ├── walk.js        WALK: Gehen und Stehen – Schritte, Becken, Fuß-IK, Armschwung
     ├── stations.js    STATIONS_DEFAULT: Punkte, zu denen die Figur läuft (walkTo)
     ├── clips.js       CLIPS: Blender-Animationen aus der GLB, Kategorien, Überblenden
+    ├── sit.js         SIT: Sitzen im Code (hinsetzen, sitzen, aufstehen) - Vorlage der Sitzen_*-Clips
+    ├── chair.js       CHAIR: Requisiten (Stuhl, Zeigestock) und der Ablauf Stuhl holen -> sitzen -> aufstehen
+    ├── sleep.js       SLEEP: nachts müde werden, gähnen, sich strecken, im Sitzen einschlafen und aufwachen
+    ├── read.js        READ: im Sitzen ein Buch lesen und umblättern (Requisit Prop_Buch)
     ├── physics.js     SPRING_CHAINS + COLLIDERS: Haar- und Krawatten-Physik, Kollisionskörper
     ├── cloth.js       CLOTH: Rock und Ärmel nach festen Regeln (keine Physik, kein Nachschwingen)
     ├── voice.js       VOICE: Stimme (lokaler Miku-TTS über das Plugin), Lautstärke, Mund folgt dem Audio
+    ├── formants.js    FORMANTS: Vokal aus dem Klang der Stimme (Formanten) für den Lippensync
     ├── face.js        LIPSYNC, VISEMES: Lippensync, Blinzeln, Taste M
     ├── expressions.js MORPHS, EXPRESSIONS: Mimik aus Shape Keys (Original- und eigene Namen)
     ├── actions.js     [kategorie.funktion] im Chat ausführen
@@ -43,7 +59,7 @@ _a3d/viewer/
     ├── panel.js       Bedienpanel (Darstellung, Idle/Laufen, Clips nach Kategorie, Mimik, Mausblick)
     ├── stage.js       STAGE: Lage von Raum und Board, Figur-Position, Mausblick, Debug-Kamera
     ├── room.js        ROOM: der Raum (Fenster, Uhr, Licht, Pflanze, Tafel) und das rollbare Board
-    ├── room3d.js      ROOM3D: 3D-Raum aus models/room.glb (falls vorhanden), Himmel, Wasser
+    ├── room3d.js      ROOM3D: 3D-Raum aus assets/models/room/ (falls vorhanden), Himmel, Wasser
     └── main.js        Setup, Modell laden, Kamera, Render-Schleife – startet alles
 ```
 
@@ -60,13 +76,26 @@ _a3d/viewer/
 | Lauftempo, Schritthöhe, Abrollen | walk.js          | `WALK`                       |
 | Wie „lebendig“ gehaltene Gesten sind | gestures.js  | `GESTURE.live`, `GESTURE.shoulder` |
 | Raum: Wind, Tageszeiten, Licht auf der Figur | room.js | `ROOM`                    |
+| Zeichnung des Raums (Wand, Fenster, Uhr …) | assets/room2d/*.svg | Wolken: `ROOM_ART` (room.js) |
 | Farben des Raums je Tageszeit    | css/viewer.css   | `#room { --wall-top … }`     |
+| Bildrate (höchstens … Bilder/s)  | toon-shader.js   | `renderStyle.maxFps` (Panel „🎨 Darstellung“) |
+| Lichtnetz auf dem Wasser, Bodenschatten | assets/effects/ | `ROOM3D.water.glintImage`, `STAGE.groundShadow.image` |
+| Müde werden und einschlafen: wann, wie lange | sleep.js | `SLEEP` (Panel → „😴 Müde und schlafen“), Bild `SLEEP.zzz` |
+| Lesen im Sitzen: wann, wie lange, Umblättern, Griffe | read.js | `READ` (Panel → „📖 Lesen“) |
 | Haar-Steifigkeit                 | physics.js       | `SPRING_CHAINS`              |
 | Kollision mit dem Körper         | physics.js       | `COLLIDERS`                  |
 | Rock und Ärmel: Hängen, Abstand, Ärmel folgt Hand | cloth.js | `CLOTH` (Formen: `COLLIDERS.sleeves`, `.legs`) |
+| Rock liegt im Sitzen auf den Oberschenkeln | cloth.js | `CLOTH.drape` |
+| Schatten unter dem Rock (Wäsche, Haut oberhalb des Saums) | toon-shader.js | `UNDER_SKIRT` (`shade: 1` / `skinShade: 1` = aus) |
 | Idle und Gesten aus Blender oder aus dem Code | clips.js | `CLIPS.idleFromBlender`, `CLIPS.gesturesFromBlender` |
 | Sprechtempo, Mundöffnung         | face.js          | `LIPSYNC`                    |
+| Mundform aus der Stimme (Vokale aus dem Klang) | formants.js | `FORMANTS` (Panel → 🔊 Stimme) |
 | Board-Fläche, eigenes Hintergrundbild | stage.js    | `STAGE.board`, `STAGE.background` |
+| Aussehen des Boards (PNG), Platz für die Figur | stage.js | `STAGE.boardArt`, `STAGE.boardFit` |
+| Bildfläche, Teile vor dem Inhalt, Knopf | assets/board/board_mask.png | rot / weiß / blau (s. „Der Raum“) |
+| Wann sie sich setzt, Stuhl tragen/abstellen | chair.js | `CHAIR.idleMinutes`, `CHAIR.carry`, `CHAIR.releaseAt` |
+| Zeigestock auf Stellen des Boards: Abstand, Antippen, zurückgehen | gestures.js | `STICK` |
+| Sitzhaltung (Becken, Hände), Dauer      | sit.js           | `SIT`                        |
 | Position/Größe der Figur         | stage.js         | `STAGE.character`            |
 | Wo die Figur geradeaus schaut    | stage.js         | `STAGE.lookCenter` ("screen", "window", {x,y}) |
 | Überblendzeit, Loop-Standard     | clips.js         | `CLIPS`                      |
@@ -82,7 +111,7 @@ _a3d/viewer/
 1. Pro Animation eine eigene **Action** anlegen und ihr einen **Fake User** geben.
 2. Benennen nach `<Kategorie>_<Name>`, z. B. `Begruessung_Winken`. Getrennt wird
    am ersten `_`, ohne `_` landet der Clip unter „Sonstige“.
-3. Danach die .blend in `models/model.glb` umwandeln, siehe nächster Abschnitt.
+3. Danach die .blend in `assets/models/miku/model.glb` umwandeln, siehe nächster Abschnitt.
 4. Knochen-, Material- und Shape-Key-Namen sowie die Ruhepose nicht verändern.
 5. **Rock und Ärmel** sind keine Physik. Während eines Clips gelten sie genau so, wie sie im
    Clip gekeyt sind; ein Durchdringen korrigiert man in Blender. Ohne Clip (Laufen zu einer
@@ -93,15 +122,15 @@ _a3d/viewer/
 
 ### Modell umwandeln: .blend → model.glb
 
-Der Viewer liest nicht die .blend, sondern `models/model.glb`. Nach jeder Änderung in Blender:
+Der Viewer liest nicht die .blend, sondern `assets/models/miku/model.glb`. Nach jeder Änderung in Blender:
 
 1. **In Blender speichern** (Strg+S). Umgewandelt wird die gespeicherte Datei – Blender darf
    offen bleiben, aber was nicht gespeichert ist, fehlt in der GLB.
-2. **PowerShell im Projektordner öffnen** (`MultifunctionalToolbar`, z. B. in PyCharm unten
-   „Terminal“) und eingeben:
+2. **PowerShell im Projektordner öffnen** (`SWE_II_PDA`, z. B. in PyCharm unten „Terminal“) und
+   eingeben (das Skript liegt in der Toolbar, das Ziel steht nach `--`):
 
    ```
-   & "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" -b scripts\_a3d\viewer\models\AppearanceMikuBlenderV2.blend --python scripts\_a3d\blender\blend_export_glb.py
+   & "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" -b frontend\miku\assets\models\miku\AppearanceMikuBlenderV2.blend --python ..\MultifunctionalToolbar\scripts\_a3d\blender\blend_export_glb.py -- frontend\miku\assets\models\miku\model.glb
    ```
 
    (In der normalen Eingabeaufforderung `cmd` dasselbe ohne das `&` am Anfang.)
@@ -116,7 +145,7 @@ Der Viewer liest nicht die .blend, sondern `models/model.glb`. Nach jeder Änder
 
    ```
      Gesichts-Keys in 8 Clip(s): Board_Heranziehen, Board_Schieben, ...
-   GLB exportiert: ...\models\model.glb (13.4 MB, 21 Actions)
+   GLB exportiert: ...\assets\models\miku\model.glb (13.2 MB, 21 Actions)
    ```
 
    „Gesichts-Keys in … Clip(s)“ nennt alle Clips mit gekeytem Gesicht – fehlt einer, liegen seine
@@ -127,9 +156,10 @@ Der Viewer liest nicht die .blend, sondern `models/model.glb`. Nach jeder Änder
 4. **Viewer neu laden** (F5 im Browser bzw. Viewer neu starten).
 
 Die alte `model.glb` wird dabei überschrieben. Zurück zum letzten committeten Stand geht mit
-`git checkout -- scripts/_a3d/viewer/models/model.glb`; wer vorher sichern will, kopiert die
+`git checkout -- frontend/miku/assets/models/miku/model.glb`; wer vorher sichern will, kopiert die
 Datei einfach weg. Als Ziel kann man auch eine andere Datei angeben (nach `--` am Ende, z. B.
-`... blend_export_glb.py -- C:\Temp\test.glb`), um erst mal zu prüfen.
+`... blend_export_glb.py -- C:\Temp\test.glb`), um erst mal zu prüfen. Ohne Ziel schreibt das
+Skript in den Viewer der Toolbar (`scripts/_a3d/viewer/models/model.glb`), nicht hierher.
 
 **Nicht über Blenders Menü „File → Export → glTF“ exportieren.** Das Skript stellt vorher die
 Ruhelage her (alle Knochen auf null, dann `default_idle` Bild 0), setzt alle Shape Keys auf 0 und
@@ -196,16 +226,27 @@ Blender“ im Panel):
 - Gesten (`playGesture`, auch `[gesture.…]` im Chat) spielen ihren gebackenen Clip
   (`Geste_*`, `Moderation_*`, `Board_*`), wenn es ihn gibt (`CLIPS.gesturesFromBlender`). Danach
   geht es weiter im Idle. Beim Board schieben/heranziehen rollt das Board bei einem festen Anteil
-  der Clipdauer los (`BOARD_MOVE_AT` in room.js: Bild der Berührung / letztes Bild). Ausnahmen,
+  der Clipdauer los (`BOARD_MOVE_AT` in room.js: Bild der Berührung / letztes Bild). Wo Miku dafür steht,
+ergibt sich aus der Reichweite der Hände im Clip (`BOARD_REACH` in room.js, Meter): Die Hände landen
+auf dem Knopf. Greift sie nach einer Änderung in Blender daneben, dort nachstellen. Ausnahmen,
   die im Code bleiben: Gesten beim Laufen (ein Clip würde die Figur anhalten) und das Streicheln.
 - Laufen zu einer Station rechnet weiter der Code (Schrittlänge, Fuß-IK, Drehen zum Ziel).
   Nach der Ankunft geht es mit dem Idle aus Blender weiter.
 
 ## Viewer-Animationen nach Blender übertragen (bake/)
 
-Idle, Laufen und alle Gesten sind im Viewer gerechnet (idle.js, walk.js, gestures.js). Mit
-`python scripts/_a3d/blender/bake_to_blend.py` landen sie als Actions in
-`models/AppearanceMikuBlenderV2.blend`, wo man sie bearbeiten und wieder als GLB exportieren kann:
+Idle, Laufen, Sitzen und alle Gesten sind im Viewer gerechnet (idle.js, walk.js, sit.js, gestures.js). Mit
+`bake_to_blend.py` landen sie als Actions in `assets/models/miku/AppearanceMikuBlenderV2.blend`, wo man sie
+bearbeiten und wieder als GLB exportieren kann. Das Skript liegt in der Toolbar; für diesen Viewer startet man es
+über `bake/bake_pda.py` (lenkt es auf `frontend/miku` und die .blend hier, an der Toolbar ändert sich nichts).
+Blender vorher speichern und schließen. Im Projektordner:
+
+```
+python frontend\miku\bake\bake_pda.py --only Sitzen,Stuhl,Zeigestock --export-glb
+```
+
+`--only` backt nur Clips, deren Name eines der Wörter enthält - alle anderen Actions (auch selbst bearbeitete)
+bleiben, wie sie sind. `--export-glb` schreibt danach gleich `assets/models/miku/model.glb`.
 
 1. Ein unsichtbarer Edge öffnet `bake/bake.html` (dieselben Skripte wie der Viewer, ohne Renderer),
    rechnet jede Animation mit fester Bildrate und virtueller Uhr durch (deterministisch, `BAKE.seed`)
@@ -213,7 +254,8 @@ Idle, Laufen und alle Gesten sind im Viewer gerechnet (idle.js, walk.js, gesture
 2. Blender (ohne Fenster) schreibt daraus Actions (`blend_import_bake.py`): `Idle_Atmen` (zwei
    Atemzüge mit Wiegen), `Idle_Lebendig` (30 s mit Standbeinwechseln und Eigenheiten), beide
    nahtlose Schleifen ohne Umschauen, `Laufen_Klassisch` / `Laufen_Schritte` (Schleifen), `Geste_*`,
-   `Moderation_*`, `Board_*` – also schon im Namensschema `<Kategorie>_<Name>` von oben.
+   `Moderation_*`, `Board_*`, `Sitzen_Hinsetzen` / `Sitzen_Idle` (Schleife) / `Sitzen_Aufstehen` und
+   `Stuhl_Abstellen` – also schon im Namensschema `<Kategorie>_<Name>` von oben.
    Vorher wird eine Sicherung der .blend nach `%TEMP%\a3d_bake\` kopiert.
 
 Was dabei passiert und zu beachten ist:
@@ -245,7 +287,7 @@ Was dabei passiert und zu beachten ist:
 - Eigene Änderungen an einer gebackenen Action gehen beim nächsten Lauf verloren (die Action wird
   ersetzt). Entweder umbenennen (Actions ohne die Eigenschaft `a3d_source` werden nicht
   angefasst, mit `--keep-existing` gar keine) oder nur einzelne Clips neu backen: `--only Winken`.
-- `--export-glb` exportiert danach gleich `models/model.glb` (Actions-Modus, nur Deform-Knochen) –
+- `--export-glb` exportiert danach gleich `model.glb` (in der Toolbar) (Actions-Modus, nur Deform-Knochen) –
   vorher mit den eigenen Export-Einstellungen vergleichen.
 
 Die bisherige GLB wurde ohne „Use Rest Position Armature“ exportiert: Ihre Ruhelage ist die
@@ -290,7 +332,7 @@ englische Namen (z. B. `Arm.L`, `Elbow.L`, `Knee.R`, `LegIK.L`, `Twintail1.L`, `
 |---|---|
 | `bake_to_blend.py` | Viewer-Animationen aufzeichnen und als Actions schreiben (s. oben) |
 | `blend_import_bake.py` | läuft in Blender: schreibt die Aufzeichnung, prüft Ruhelage und Pose |
-| `blend_export_glb.py` | läuft in Blender: exportiert `models/model.glb` mit den festen Einstellungen |
+| `blend_export_glb.py` | läuft in Blender: exportiert `model.glb` (Ziel nach `--`) mit den festen Einstellungen |
 | `blend_cleanup_rename.py` | einmalig ausgeführt: MMD-Reste entfernt, japanische Namen übersetzt (Tabelle im Skript) |
 
 GLB von Hand neu exportieren: siehe oben „Modell umwandeln: .blend → model.glb“.
@@ -340,10 +382,144 @@ eine eigene kleine Ebene sein und darf nur per `transform`/`opacity` animiert we
 Daueranimation, kein `mix-blend-mode`, kein `filter` in den großen Zeichnungen – sonst halbiert sich
 die Bildrate (siehe Kommentar in room.js).
 
+## Stuhl, Sitzen und Zeigestock (chair.js, sit.js)
+
+Ist eine Weile nichts los – kein Chat, keine Antwort, keine Geste, kein Klick, Fenster sichtbar –, holt Miku
+sich einen Stuhl und setzt sich (`CHAIR.idleMinutes`, Standard 3; Panel → „🪑 Stuhl“ → „⏳ Setzt sich nach“).
+Der Ablauf ist ein kleiner Zustandsautomat (`chair.state`):
+
+| Zustand | was passiert |
+|---|---|
+| `fetch` | läuft links aus dem Bild (`CHAIR.exitSx`), kommt mit dem Stuhl zurück und trägt ihn vor sich (Hände an der Sitzkante, `CHAIR.carry`, `CHAIR.grips`) |
+| `place` | stellt ihn ab: Clip `Stuhl_Abstellen`; der Stuhl folgt dabei den Händen, bis er auf dem Boden steht (spätestens bei `CHAIR.releaseAt`) |
+| `ready` | Stuhl steht hinter ihrem Startplatz, sie geht vor ihn (vorbei an der Vorderkante, zuletzt rückwärts) |
+| `down` → `seated` | `Sitzen_Hinsetzen`, danach `Sitzen_Idle` in Schleife – Blick, Blinzeln, Mimik und Lippen laufen live darüber |
+| `up` → `ready` | `Sitzen_Aufstehen`, danach wieder das Idle im Stand |
+
+Im Sitzen hat sie die Knie zusammen und die Hände übereinander im Schoß (sit.js: `SIT.feetTogether`,
+`SIT.kneesIn`, `SIT.hand…`). Der Rock legt sich auf die Oberschenkel (cloth.js: `CLOTH.drape`), statt mit
+ihnen hochzuklappen. Was man flach von vorn unter der Rockkante doch sieht, liegt im Schatten
+(toon-shader.js: `UNDER_SKIRT`). Gemeint sind die Wäsche („Shirt2“, „Shirt design2“) und die Haut oberhalb
+des Saums. Das berechnet der Viewer beim Laden, die Modelldatei bleibt unverändert. Ändert man an Haltung
+oder Rock-Regeln etwas, danach die Sitz-Clips neu backen (`bake_pda.py --only Sitzen,Stuhl --export-glb`).
+
+Sitzend spricht sie und schaut; Mimik geht auch. Braucht eine Antwort mehr (Geste, Station, Board, Clip), steht
+sie vorher auf – die Stimme entsteht derweil (actions.js, stations.js, gestures.js: `ensureStanding`). Kurze
+Reaktionen des Popups (Nicken bei einer Antwort) lässt sie im Sitzen aus. Der Stuhl bleibt danach stehen; beim
+nächsten Mal setzt sie sich gleich. Panel: hinsetzen/aufstehen, „🧹 Stuhl wegräumen“. Von außen: `chairSitDown()`,
+`chairStandUp()`, `chairCarryOut()`, `chairPutAway()` (sofort weg, ohne Tragen), `getChairState()`.
+
+**Wegräumen** (`chairCarryOut`, Zustand `putaway`): Sie steht auf, geht an die Seite des Stuhls (vorbei an
+seiner Vorderkante), hebt ihn auf (Clip `Stuhl_Aufheben` = Abstellen rückwärts; der Stuhl folgt ihren Händen,
+sobald sie zugreift), trägt ihn links hinaus und kommt ohne ihn zurück. Wird sie unterbrochen, bevor sie ihn
+anhebt, bleibt er stehen; trägt sie ihn schon, stellt sie ihn ab.
+**Gemerkt:** Wo der Stuhl steht, speichert room.js mit dem Raumzustand (`room_state.json`, Feld `chair`) - nach
+einem Neustart steht er wieder dort, und sie setzt sich gleich darauf. Die Zöpfe fallen nicht durch Sitz und Lehne und nicht
+durch den Boden (physics.js: `PHYSICS.extraColliders`, `PHYSICS.floor`).
+
+**Requisiten in Blender:** In der .blend gibt es `Prop_Stuhl` (der Stuhl aus „Arona room“, auf Mikus Größe
+skaliert, Sitzfläche 0,42 m) und `Prop_Zeigestock` (in der linken Hand). Beide haben einen Armature-Modifier mit
+einer Vertexgruppe – der Stuhl hängt an `Root`, der Stock an `Wrist.L` –, darum exportiert `blend_export_glb.py`
+sie ohne Änderung mit. In Blender sieht man so beim Bearbeiten der Clips, wo der Stuhl steht und wie der Stock in
+der Hand liegt. Im Viewer löst chair.js sie vom Modell: Der Stuhl steht frei im Raum, seine Lage in der .blend ist
+die Lage beim Sitzen (verschiebt man ihn dort, sitzt sie im Viewer entsprechend weiter vorn oder hinten – dann
+auch `Sitzen_*` anpassen). Der Stock hängt an der Hand und ist nur bei der Geste zu sehen. Angelegt wurden die
+Requisiten mit `bake/blend_add_props.py` (Stuhl, Zeigestock) und `bake/blend_add_book.py` (Buch) - beide laufen in
+Blender (`blender -b Miku.blend --python …`) und ersetzen vorhandene gleichnamige Objekte.
+
+**Zeigestock:** Geste „🪄 Zeigestock“ (`[geste.zeigestock]`, Clip `Moderation_Zeigestock`): Der Stock fährt aus
+der linken Hand, sie zeigt damit zum Board (rechts im Bild) und tippt zweimal an. Welche Geste ein Requisit
+braucht: `prop` in GESTURE_GROUPS.
+
+**Zeigestock auf eine bestimmte Stelle:** `[geste.zeigestock(wetter)]` (gestures.js: `pointStickAt`, `STICK`).
+1. Sie sucht die Stelle im Board-Inhalt (stage.js: `boardTargetRect`), in dieser Reihenfolge:
+   - ein Element mit `data-ziel="wetter"` (oder `data-target`),
+   - eine `id`,
+   - sonst das Wort selbst im Text, und zwar genau das Wort.
+
+   Liegt es außerhalb des sichtbaren Bereichs, scrollt das Board es in die Mitte.
+2. Liegt es außer Reichweite (Arm 0,4 m und Stock 0,6 m), geht sie seitlich hin.
+3. Die Stockspitze trifft den Bildschirmpunkt der Stelle (Arm per IK, das Handgelenk dreht den Stock aufs Ziel),
+   sie tippt zweimal an und geht danach wieder zurück (`STICK.walkBack`).
+
+Steht das Wort nicht auf dem Board, zeigt sie allgemein dorthin. Das geht nur bei Inhalten, in die der Viewer
+hineinsehen kann: eigene Ansichten und HTML. Bei Webseiten und Programmfenstern geht es nicht. Das Sprachmodell
+bekommt die Form mit Wort nur bei solchen Ansichten angeboten (backend/miku/avatar.py). Vorlagen fürs Board können
+Stellen ausdrücklich benennen, z. B. `<div data-ziel="bahn">🚆 Zug 17:05</div>`. Zum Ausprobieren in der Konsole:
+`pointStickAt("wetter")`.
+
+**Clips bearbeiten:** `Sitzen_Hinsetzen`, `Sitzen_Idle`, `Sitzen_Aufstehen`, `Stuhl_Abstellen` und
+`Moderation_Zeigestock` sind normale Actions in der .blend. Weitere Sitz-Idles: Actions `Sitzen_Idle_…`
+(laufen nacheinander wie die Idle-Clips im Stand, clips.js: `CLIPS.sitCategory`). Ohne die Clips (oder mit
+„🎞 Gesten aus Blender“ aus) rechnet sit.js bzw. chair.js dieselben Bewegungen im Code – das ist zugleich die
+Vorlage, aus der `bake/bake_pda.py` sie neu backen kann (danach gehen eigene Änderungen an diesen Actions verloren).
+
+## Lesen im Sitzen (read.js)
+
+Sitzt sie und ist nichts los, nimmt sie nach `READ.after` Sekunden (zufällig 35–90) ein Buch, liest eine Weile
+(`READ.duration`) und blättert dabei um (`READ.pageEvery`). Jede Aktivität legt das Buch weg – ebenso Aufstehen
+und Einschlafen (vorher legt sie es weg). Panel → „📖 Lesen“: „Hinsetzen und lesen“ / „Buch weglegen“, „Liest im
+Sitzen von selbst“.
+
+- **Requisiten in der .blend:** `Prop_Buch` (aufgeschlagen, hängt an `UpperBody2`; seine Lage dort ist die
+  Lesehaltung) und `Prop_Buch_Seite` (die Seite, die umgeblättert wird). Die Mitte, die Achsen, die Griffpunkte
+  der Hände (`READ.grip`) und den Buchrücken als Drehachse bestimmt read.js aus der Geometrie - verschiebt, dreht
+  oder ersetzt man das Buch in Blender, folgen Hände und Umblättern von selbst.
+- **Clip:** `Sitzen_Lesen` (Schleife, ersetzt beim Lesen das Sitz-Idle). Ohne ihn rechnet read.js die Haltung im
+  Code. Die Hände setzt der Code zuletzt genau an den Buchrand (auch mit Clip), dazu Umblättern (die Hand an der
+  Seite hebt kurz an), Erscheinen des Buchs und den Blick ins Buch (`READ.lookBoost`).
+
+## Müde werden und einschlafen (sleep.js)
+
+Zu den müden Tageszeiten (`SLEEP.times`, Standard nur nachts; room.js: Tageszeit nach Uhrzeit oder Panel)
+läuft es so, wenn nichts los ist:
+
+| Ruhe | was passiert |
+|---|---|
+| ab `SLEEP.yawnAfter` (1,5 min) | die Augen werden schwer (Ausdruck „sleepy“), ab und zu gähnt sie oder streckt sich (`SLEEP.yawnEvery`) |
+| ab `CHAIR.idleMinutes` (3 min) | sie holt den Stuhl und setzt sich (wie tagsüber) |
+| ab `SLEEP.sleepAfter` (6 min), sitzend | sie nickt ein: Kopf sinkt, einmal hochnicken, dann fallen die Augen zu; im Schlaf langsamer Atem, Kopf zur Seite, „Zzz“ |
+
+Jede Aktivität weckt sie (Chat, Klick, Taste, eine Antwort; chair.js: `noteActivity`): Sie schreckt kurz
+hoch, blinzelt und ist wach. Eine Antwort wartet darauf, braucht sie mehr als Sprechen, steht sie danach wie
+gewohnt auf. Gähnen und Strecken sind Gesten („😴 Müde“), die auch im Sitzen gehen (`seated: true` in
+GESTURE_GROUPS); das Sprachmodell kann sie ebenfalls nutzen (`[geste.gähnen]`). Gähnt sie von selbst, zählt
+das nicht als Aktivität.
+
+**Clips in Blender:** `Sitzen_Einschlafen`, `Sitzen_Schlafen` (Schleife über zwei Atemzüge), `Sitzen_Aufwachen`,
+dazu `Geste_Gaehnen` und `Geste_Strecken` (im Stand; im Sitzen rechnet der Code die Geste über der
+Sitzhaltung). Fehlen die Schlaf-Clips, rechnet sleep.js dieselben Bewegungen im Code (`applySleepPose`) – das
+ist auch die Vorlage zum Neu-Backen: `bake_pda.py --only "schlafen,Aufwachen,Strecken,hnen" --export-glb`
+(„hnen“ statt „Gähnen“: Umlaute kommen auf der Kommandozeile nicht immer heil an). Augen und „Zzz“ kommen
+immer live aus dem Zustand, nicht aus dem Clip.
+
+**Panel → „😴 Müde und schlafen“:** „Hinsetzen und einschlafen“ / „Aufwecken“, „Nachts müde: an/aus“, Zustand.
+Von außen: `fallAsleep()`, `ensureAwake()`, `isAsleep()`. Das „Z“ ist `assets/effects/zzz.svg` – frei
+bearbeitbar; wie die drei aufsteigen, steht in viewer.css (`#zzz`).
+
+## Leistung: was der Viewer spart
+
+- **Höchstens 60 Bilder pro Sekunde** (`renderStyle.maxFps`, Panel „🎨 Darstellung“ → „🎞 Bildrate“:
+  60 / 30 / wie der Bildschirm; gespeichert in `viewer_settings.json`). Ohne Grenze zeichnet ein 144-Hz-Monitor
+  144 Bilder pro Sekunde. Gezeichnet wird jedes n-te Bild des Bildschirms, damit der Takt gleichmäßig bleibt
+  (144 Hz → 72, 120 Hz → 60, 165 Hz → 55). Die Haarphysik rechnet ohnehin in festen 1/60-s-Schritten.
+- **Leere Shape Keys fallen weg** (main.js: `keepShapeKeysIfUsed`): In Blender ist Miku ein Objekt mit 45
+  Shape Keys; im glTF trägt sie darum jedes Material-Teil, auch Körper, Haare und Kleidung, wo sie nichts
+  bewegen. three.js legte sie trotzdem als Textur und Puffer auf die Grafikkarte (rund 50 MB Grafik- und
+  50 MB Arbeitsspeicher). Jetzt bleiben sie nur an Gesicht, Augen, Pupillen und Highlights. Die GLB und die
+  .blend bleiben unverändert; Clip-Spuren für die weggefallenen Keys entfallen mit.
+- **3D-Raum:** Teile mit demselben Material werden beim Laden zusammengefasst (`room3dMergeStatic`: 312
+  Teile → 13 Meshes, 17 statt 316 Zeichenaufrufe pro Bild), und die Schattenkarten entstehen nur neu, wenn
+  sich Licht, Lage oder ein Schalter ändern (`room3dShadowsChanged`) – nicht bei jedem Bild fürs Wasser.
+  Ein neuer Raum braucht dafür nichts Besonderes. Neue Regler, die Licht oder Schatten ändern, rufen
+  `applyRoom3dLight()` bzw. `room3dShadowsChanged()` auf.
+- **Im Popup** stoppt alles, sobald es geschlossen ist; in der Darstellung „extern“ wird die Bühne
+  entladen (frontend/character.js).
+
 ## Der Raum
 
-Der Hintergrund ist ein gezeichnetes Klassenzimmer (room.js, SVG) hinter der Figur. Klicks gehen
-durch die Figur hindurch auf den Raum:
+Der Hintergrund ist ein gezeichnetes Klassenzimmer hinter der Figur. Klicks gehen durch die Figur
+hindurch auf den Raum:
 
 | Was | Klick |
 |---|---|
@@ -352,15 +528,53 @@ durch die Figur hindurch auf den Raum:
 | 💡 Lichtschalter | Deckenlampen an/aus (abends und nachts von selbst an) |
 | 🪴 Pflanze | raschelt; nach dreimal Gießen blüht sie |
 | 🟩 Tafel (hinter dem Board) | mit der Maus malen, der Schwamm wischt |
-| 📺 Board | am türkisen Griff links: klicken oder ziehen, dann rollt es zur Seite bzw. zurück |
+| 📺 Board | türkiser Knopf links: Klick = Miku läuft hin und schiebt es weg (`Board_Schieben`) bzw. holt es zurück (`Board_Heranziehen`); ziehen = Board rollt direkt mit der Maus |
 
 Der Himmel im Fenster folgt der Uhrzeit (Tag / Abend / Nacht, `ROOM.hours`); das Licht auf der
 Figur passt sich an (`ROOM.light`). Miku schaut hin, wenn etwas angeklickt wird.
 
+**Zeichnung bearbeiten:** Der Raum besteht aus SVG-Dateien in `assets/room2d/` (z. B. mit Inkscape
+bearbeiten), Koordinaten wie ein 1920 × 1080 großes Bild:
+
+| Datei | Inhalt |
+|---|---|
+| `back.svg` | Wand, Boden, Deckenlampen, Tafel, Blick aus dem Fenster (Himmel, Sonne, Mond, Sterne, Hügel), Lichtschacht |
+| `front.svg` | Fenster (Rahmen, Scheiben, Schiebeflügel), Zifferblatt der Uhr, Lichtschalter, Pflanze |
+| `cloud.svg` | eine Wolke – zieht dreimal durchs Fenster (Höhe und Größe: `ROOM_ART.clouds` in room.js) |
+| `curtain_left.svg`, `curtain_right.svg` | Vorhänge (wiegen sich, bauschen sich bei offenem Fenster) |
+| `clock_hands.svg` | Uhrzeiger `#clock-h`, `#clock-m`, `#clock-s`, gedreht um 520/58 |
+
+Bewegte Teile sind eigene Dateien (Bildrate, siehe oben); deren `viewBox` ist zugleich ihre Lage im Raum.
+**Erhalten bleiben müssen** die `id`- und `class`-Angaben (Klicks: `class="hot" data-act="…"`, Animationen,
+Tageszeit) und die `<title>` (Tooltip). In den Dateien stehen die Farben für den Tag. Was sich mit der
+Tageszeit ändert, trägt eine Klasse `stop-…`, `fill-…` oder `stroke-…`; die Farben für Abend und Nacht
+stehen in `css/viewer.css` (`#room.tod-evening`, `#room.tod-night`). Färbt man so ein Teil im Editor um,
+schreibt der Editor die Farbe meist fest dazu – dann bleibt es zu jeder Tageszeit so.
+
 Panel → „🏫 Raum“: **Miku schiebt das Board weg / holt es zurück** (sie läuft hin, schiebt bzw.
 zieht und geht zurück), Board von selbst rollen, Fenster, Licht, Tageszeit, Tafel wischen und ob
 sie mit Worten reagiert (`ROOM.talk`). Neuer Inhalt fürs Board holt ein weggerolltes Board zurück
-(`ROOM.boardReturnsOnContent`). Der Zustand steht in `room_state.json`.
+(`ROOM.boardReturnsOnContent`): Miku läuft hin, zieht es heran und geht zurück an ihren Platz; was sie zur
+Antwort sagt, spricht sie erst danach (dann stimmen auch die Zeige-Gesten). Tempo in `ROOM.fetch`:
+`walk` (Laufen) und `clip` (Board_Heranziehen) als Faktor, 1 = normal; `slide` = Rollzeit in s;
+`miku: false` = das Board rollt von allein (sofort, ohne Warten). Der Zustand steht in `room_state.json`.
+
+**Aussehen des Boards:** `assets/board/board.png` (Rahmen, Ständer, Rollen, Knopf, Fläche; transparenter
+Hintergrund) lässt sich frei bearbeiten. Dazu gehört die Maske `assets/board/board_mask.png`, gleich groß wie
+das Bild – im Bildprogramm als Ebene darüberlegen und deckend malen:
+
+| Farbe in der Maske | bedeutet |
+|---|---|
+| rot | Bildfläche: Dort erscheint der Inhalt. Es zählt das Rechteck um alles Rote. |
+| weiß | liegt **vor** dem Inhalt: Teile des Bilds, die in die Bildfläche ragen (Kunststoff-Ecken, Schwamm …). Stößt ein Teil an den Rand der roten Fläche, verlängert der Viewer es ein paar Pixel darüber hinaus, damit an der Kante nichts durchblitzt. |
+| blau | Knopf: Klickfläche, dort greift Miku zum Schieben hin |
+| alles andere | zählt nicht – die blasse graue Vorlage des Boards in der Maske dient nur zur Orientierung |
+
+Neues Bild: Maske dazu anpassen (oder neu malen), Zahlen muss man nicht nachmessen. Die Höhe der Bildfläche
+folgt dem Seitenverhältnis der roten Fläche, damit nichts verzerrt. Ist das Board leer, sieht man die Fläche
+aus dem Bild samt Kritzeleien. Die Zahlen in `STAGE.boardArt` (stage.js) gelten nur, solange die Maske lädt oder
+fehlt. Ragt das Board samt Knopf in die Figur (kleine Fenster, die Bühne im Popup ist 3:2), rückt es nach rechts
+und wird nötigenfalls kleiner (`STAGE.boardFit`).
 
 Im schmalen Fenster sieht man den Ausschnitt des Raums um die Figur (ohne Board), das schmale
 Popup bleibt durchsichtig.
@@ -371,7 +585,7 @@ Von außen: `setBoardAside(true/false)`, `pushBoard(true/false)`, `setWindowOpen
 
 ## 3D-Raum statt des gezeichneten Raums
 
-Liegt ein Raum-Modell in `models/`, ersetzt es den gezeichneten Raum (room3d.js): Die Figur steht
+Liegt ein Raum-Modell in `assets/models/`, ersetzt es den gezeichneten Raum (room3d.js): Die Figur steht
 dann wirklich im Modell, dahinter Himmel, als Boden eine Wasserfläche. Ohne Datei bleibt der
 gezeichnete Raum.
 
@@ -380,16 +594,29 @@ Stelle liegt das Wasser. Was vom Raum unter der Oberseite dieses Bodens liegt, w
 (`ROOM3D.cutBelowFloor`). Sonst schaut zum Beispiel der schräge Tisch, der über die Bruchkante
 hängt, unter dem fehlenden Boden hervor. Das Wasser verdeckt außerdem alles, was unter ihm liegt.
 
-1. Modell als **glTF** oder **GLB** besorgen und ablegen – entweder `models/room.glb` oder den
-   entpackten Sketchfab-Ordner als `models/room/` (`scene.gltf`, `scene.bin`, `textures/`) bzw.
-   `models/room/Arona room.glb`. Weitere Namen: `ROOM3D.files`.
+1. Modell als **glTF** oder **GLB** besorgen und ablegen – entweder `assets/models/room.glb` oder den
+   entpackten Sketchfab-Ordner als `assets/models/room/` (`scene.gltf`, `scene.bin`, `textures/`) bzw.
+   `assets/models/room/Arona room.glb`. Weitere Namen: `ROOM3D.files`.
 2. Toolbar neu starten. Panel → „🧊 3D-Raum“ zeigt, ob es geladen wurde.
 3. Dort mit den Reglern **Größe, Lage, Drehung und Wasserhöhe** einstellen, bis die Figur am
    gewünschten Platz steht (wird in `room_state.json` gespeichert). Die Figur steht immer bei
    x = 0, z = 0; verschoben wird der Raum um sie herum.
 
 Himmel, Wasser (Lichtnetz) und die Färbung des Raums folgen der Tageszeit (`ROOM3D.looks`; nachts
-nur Sternenhimmel ohne Wolken, `ROOM3D.nightClouds`, und alles in Blau).
+alles in Blau).
+
+**Tische und Stühle** sind kräftiger gefärbt als im Modell (`ROOM3D.furniture.saturation`, 1 = wie im
+Modell, 0 = grau). Panel → „🧊 3D-Raum“ → „Tische und Stühle“ → „Farbsättigung“, gespeichert in
+`room_state.json` (`furniture3d`). Welche Materialien dazugehören: `ROOM3D.furniture.materials`. Die
+Holztextur wird im Shader gesättigt, vor der Färbung der Tageszeit, damit nachts nicht auch das Blau
+kräftiger wird.
+
+**Himmel bearbeiten:** Der Himmel kommt aus `assets/sky/day.png`, `evening.png` und `night.png`
+(`ROOM3D.skyImages`) und lässt sich mit jedem Bildprogramm ändern oder austauschen. Der Horizont
+liegt auf halber Bildhöhe, da die Kamera waagerecht schaut; die untere Hälfte verdeckt das Wasser.
+Das Bild wird auf die ganze Fläche gestreckt, das Seitenverhältnis (1600 × 1024) also beibehalten.
+Fehlt ein Bild oder steht `skyImages` auf `null`, malt `room3dSkyTexture` den Himmel wie früher
+(Farben aus `ROOM3D.looks`, nachts ohne Wolken, `ROOM3D.nightClouds`).
 
 **Licht im Raum** (`ROOM3D.light`, Panel → „🧊 3D-Raum“ → „Licht im Raum“):
 - **Umgebung und Hauptlicht:** Umgebungslicht (Himmel/Boden) und ein Hauptlicht mit Schatten,
@@ -397,11 +624,23 @@ nur Sternenhimmel ohne Wolken, `ROOM3D.nightClouds`, und alles in Blau).
 - **Schein der Figur:** Nachts dazu ein türkiser Schein, der der Figur folgt, solange sie leuchtet.
 - **Schalter und Regler:** „💡 Raum beleuchten“ (aus = flache Texturen wie früher), „🌑 Schatten“,
   „Helligkeit“, „Schein der Figur“. Gespeichert in `room_state.json` (`light3d`).
+- **Mondlicht durchs Fenster:** Ein Lichtkegel fällt von draußen durch das Fenster in der Rückwand;
+  Rahmen und Sprossen werfen Schatten, sodass das Fensterkreuz auf Wand und Spinden liegt (tagsüber
+  als Sonnenfleck, abends warm, nachts kühl wie Vollmond; Farbe und Stärke je Tageszeit in
+  `looks[…].beam` / `beamPower`). Panel → „Mondlicht durchs Fenster“: Stärke (0 = aus), Richtung,
+  Höhe, Breite des Kegels und weicher Rand; gespeichert mit dem übrigen Licht. Welches Fenster:
+  `ROOM3D.light.window` (Namen der Rahmenteile wie in Blender; fehlen sie, gibt es keinen Lichteinfall).
+  Der Boden ist Wasser und wird nicht beleuchtet – das Licht zeigt sich auf Wänden, Spinden, Tafel
+  und Tischen.
 - **Lampen aus dem Modell:** Das Modell bringt eigene Lampen aus Blender mit
   (KHR_lights_punctual, in Watt, viel zu hell). Sie werden beim Laden entfernt.
 - **Wasser:** Es bleibt unbeleuchtet, Schatten fallen also nicht aufs Wasser. „Drehung“ dreht den Raum um den Platz der Figur. Das Board lässt
 sich weiter verschieben. Das Lichtnetz auf dem Wasser (Stärke, Maschengröße, Tempo) hat eigene Regler
-im selben Panel-Abschnitt; von außen `setRoom3dGlint({ power, size, speed })`. Uhr, Pflanze, Fenster und Tafel des gezeichneten Raums gibt es im 3D-Raum
+im selben Panel-Abschnitt; von außen `setRoom3dGlint({ power, size, speed })`. Das Muster selbst ist
+`assets/effects/water_glint.png` (`ROOM3D.water.glintImage`): eine Graustufen-Kachel, hell = Licht. Sie
+muss nahtlos kachelbar bleiben (linker an rechten, oberer an unteren Rand). Fehlt sie, wird das Netz
+beim Start gemalt wie früher. Ebenso `assets/effects/ground_shadow.png`, der weiche Schatten unter der
+Figur (schwarz, die Deckkraft ist der Schatten; `STAGE.groundShadow`). Uhr, Pflanze, Fenster und Tafel des gezeichneten Raums gibt es im 3D-Raum
 nicht. Abschalten: `ROOM3D.enabled = false` in room3d.js.
 
 **Leuchten bei Nacht:** Panel → „🎨 Darstellung“ → „✨ Leuchten nachts“ (Standard an). Bei
@@ -506,6 +745,26 @@ winken + ersten Satz sprechen → zum Board laufen (wartet bis angekommen) →
 zweiten Satz sprechen → fröhlich schauen + letzten Satz sprechen.
 Eine neue Nachricht bricht den laufenden Ablauf ab.
 
+### Lippensync aus der Stimme (formants.js)
+
+Ohne Stimme kommen die Mundformen aus dem Text (face.js: Buchstaben → Laute, auf die Dauer gestreckt).
+Mit Stimme hört der Viewer zu: Aus dem Spektrum des Tons (AnalyserNode in voice.js) liest formants.js
+die beiden Formanten F1 und F2 ab (LPC-Hüllkurve) und ordnet sie a/e/i/o/u zu. F1 sagt, wie weit der Mund
+offen ist, F2, ob die Lippen breit oder gerundet sind. Die Mundform folgt dann dem, was man hört
+(`FORMANTS.mix`, je nach Sicherheit), die Öffnung der Lautstärke. Zischlaute (s, z, sch) zeigen die Zähne.
+So treffen die Lippen die Silben, auch wenn die Stimme schneller oder langsamer spricht als geschätzt.
+Japanischer Text hat keine Lautregeln, der Mund ging dort früher nur auf und zu; jetzt formt er die Vokale.
+
+- **Sprecher-Anpassung:** Die Analyse merkt sich, wie hoch die Formanten der gerade sprechenden
+  Stimme liegen (Miku etwa 20–25 % über einer erwachsenen Frauenstimme), und verschiebt die Vokale
+  entsprechend (`FORMANTS.adapt`, höchstens ±0,3 Oktaven). Nach ein, zwei Sätzen passt es.
+- **Grenzen:** Ab etwa 380 Hz Grundton (sehr hoch gesungen) misst die LPC die Formanten unsicher. Dann
+  entscheidet wieder der Text. Das japanische u ist ungerundet und sieht deshalb eher aus wie ein e.
+- **Nachsehen:** Beim Sprechen in der Konsole `voiceVowelInfo()` aufrufen; das zeigt F1, F2, Vokal und Sicherheit.
+- **Abschalten:** Panel → „🔊 Stimme“ → „Mundform aus der Stimme“, oder `FORMANTS.enabled = false`.
+- **Test:** `tests/miku/formants_check.js` erzeugt Vokale (Quelle-Filter-Modell, normale und hohe
+  Stimme) und prüft die Erkennung; läuft in `test_miku.py`, wenn Node installiert ist.
+
 Mit Stimme werden alle Sätze gleich zu Beginn angefordert (`prepareSpeech` in voice.js, zwei
 gleichzeitig). Gesten, Mimik, Stimmung, Clips und Board-Aktionen vor einem Textstück starten erst,
 wenn dessen Ton fertig ist – genau mit dem ersten Wort. `[station.…]` und `[pause.…]` laufen sofort
@@ -549,6 +808,21 @@ stripActions("Text [geste.winken]");                                        // -
 
 Der Absendername steht in `ACTIONS.assistantName` (actions.js).
 
+### Was das Sprachmodell über die Aktionen erfährt (PDA)
+
+Im PDA schickt der Viewer, was die Figur kann und wo sie steht (`avatarAbilities` / `avatarScene` in
+assistant.js; pda.js meldet jede Änderung), und `backend/miku/avatar.py` macht daraus den Teil der
+Systemanweisung, mit dem das Modell die Aktionen schreibt:
+
+- **Gesten über den Text verteilt:** direkt vor den Satz, zu dem sie passen; etwa eine Aktion pro ein
+  bis zwei Sätze, höchstens sechs, dieselbe Geste nie zweimal hintereinander.
+- **Wofür eine Geste passt:** `GESTURE_HINTS` in gestures.js (neue Geste: dort eine Zeile dazu).
+- **Szene:** Ansicht (Bühne / schmal / Begleiter), Station, ob das Board da oder weggerollt ist, was
+  darauf ist und auf welcher Seite es von Miku aus liegt. Daraus folgt die Zeige-Geste zum Board
+  (`[geste.nach rechts zeigen]` vom Startplatz aus); für die festen Stationen steht im Prompt, wie das
+  Board nach dem Hinlaufen liegt (`STATION_BOARD` in avatar.py). Zeige-Gesten gelten aus Sicht des
+  Zuschauers („rechts“ = rechte Bildschirmseite).
+
 ## Panel
 
 Jede Überschrift im Panel ist ein Klapp-Abschnitt (▾ offen / ▸ zu), die
@@ -583,8 +857,8 @@ Figur geradeaus schauen soll (auch außerhalb des Fensters). Klick im Fenster
 
 ## Eigenes Hintergrundbild statt des Raums
 
-1. PNG nach `assets/` legen und `STAGE.background` in stage.js darauf setzen (z. B. das alte
-   `"assets/stage_background.png"`). `null` = der gezeichnete Raum.
+1. PNG nach `assets/backgrounds/` legen und `STAGE.background` in stage.js darauf setzen (z. B. das alte
+   `"assets/backgrounds/stage_background.png"`). `null` = der gezeichnete Raum.
 2. Die weiße Board-Fläche im Bild in Pixeln ausmessen (z. B. in Paint) und als
    Anteil der Bildgröße eintragen: `left = x / Bildbreite`, `top = y / Bildhöhe`,
    `width = Breite / Bildbreite`, `height = Höhe / Bildhöhe`.

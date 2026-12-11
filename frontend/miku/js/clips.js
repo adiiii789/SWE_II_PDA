@@ -37,7 +37,10 @@ const CLIPS = {
   idleFromBlender: true,   // Idle = Clips der Kategorie idleCategory (sonst prozedural, idle.js)
   gesturesFromBlender: true,   // Gesten = gebackene Clips (sonst prozedural, gestures.js)
   idleCategory: "Idle",
-  idleFade: 0.8            // Überblendzeit zwischen zwei Idle-Clips (s)
+  idleFade: 0.8,           // Überblendzeit zwischen zwei Idle-Clips (s)
+  // Im Sitzen (chair.js) ist das Idle die Clips dieser Kategorie, deren Name mit "Idle" beginnt
+  // (Sitzen_Idle, Sitzen_Idle_2_Strecken ...) - in Namensreihenfolge wie das Idle im Stand
+  sitCategory: "Sitzen"
 };
 
 /* three.js schreibt einen animierten Wert nur dann auf den Knochen, wenn er sich seit dem letzten
@@ -150,10 +153,22 @@ function getClipCategories() {
 }
 
 /* ---- Idle aus Blender -------------------------------------------------------------- */
-function isIdleClipName(name) {
-  return !!name && !!clipLibrary.clips[name] && clipLibrary.clips[name].category === CLIPS.idleCategory;
+function isSeatedIdleClip(entry) {
+  return !!entry && entry.category === CLIPS.sitCategory && /^idle/i.test(entry.label);
 }
+function isIdleClipName(name) {
+  const entry = !!name && clipLibrary.clips[name];
+  return !!entry && (entry.category === CLIPS.idleCategory || isSeatedIdleClip(entry) ||
+                     name === "Sitzen_Schlafen" || name === "Sitzen_Lesen");
+}
+/** Idle-Clips in Abspielreihenfolge - im Sitzen die Sitz-Idles (chair.js: chairSeated). */
 function idleClipNames() {
+  const sleeping = typeof sleepIdleClip === "function" && sleepIdleClip();     // schläft: Sitzen_Schlafen (sleep.js)
+  if (sleeping && clipLibrary.clips[sleeping]) return [sleeping];
+  const book = typeof readIdleClip === "function" && readIdleClip();         // liest: Sitzen_Lesen (read.js)
+  if (book && clipLibrary.clips[book]) return [book];
+  if (typeof chairSeated === "function" && chairSeated())
+    return (clipLibrary.categories[CLIPS.sitCategory] || []).filter(n => isSeatedIdleClip(clipLibrary.clips[n])).sort();
   return (clipLibrary.categories[CLIPS.idleCategory] || []).slice().sort();
 }
 function blenderIdleAvailable() {

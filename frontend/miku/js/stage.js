@@ -10,7 +10,7 @@
 const STAGE = {
   // ---- Breites Layout (Popup breit / Hauptfenster): Figur links, Board rechts ----
   // Hintergrund: null = der gezeichnete Raum aus room.js (Klassenzimmer, rollbares Board).
-  // Oder ein eigenes Bild (PNG/JPG, z. B. "assets/stage_background.png") - dann gibt es
+  // Oder ein eigenes Bild (PNG/JPG, z. B. "assets/backgrounds/stage_background.png") - dann gibt es
   // keinen Raum zum Anklicken und das Board bleibt, wo es im Bild gemalt ist.
   // Raum/Bild werden fensterfüllend skaliert; abgeschnitten wird auf der Seite von
   // "align" gegenüber (rechts bleibt sichtbar).
@@ -19,7 +19,30 @@ const STAGE = {
   align: "right",                       // "right" | "center" | "left"
   // Bildfläche des Smartboards als Anteil von Breite/Höhe des Raums (0..1).
   // Bei eigenem Bild: Pixel-Ecke / Bildgröße, z. B. left = 800 / 1920.
-  board: { left: 0.3067, top: 0.1389, width: 0.6313, height: 0.5648 },
+  board: { left: 0.3067, top: 0.1389, width: 0.6313, height: 0.5511 },
+  // Aussehen des Boards: ein Bild (Rahmen, Ständer, Rollen, Knopf), frei bearbeitbar, dazu eine Maske
+  // gleicher Größe (ebenfalls ein PNG, im Bildprogramm als Ebene über dem Bild bearbeiten):
+  //   rot   = Bildfläche: dort erscheint der Inhalt (es zählt das Rechteck um alles Rote)
+  //   weiß  = liegt VOR dem Inhalt - Teile des Bilds, die in die Fläche ragen (Kunststoff-Ecken, Schwamm ...)
+  //   blau  = Knopf: Klickfläche, dort greift Miku zum Schieben hin
+  //   sonst = zählt nicht (die blasse graue Vorlage des Boards in der Maske dient nur zur Orientierung)
+  // Deckend malen - halbdurchsichtige Striche zählen nicht. Das Bild wird so skaliert, dass die Bildfläche
+  // genau auf "board" liegt; dessen Höhe folgt dem Seitenverhältnis der roten Fläche (boardRect).
+  // Die Zahlen hier (Pixel des PNG) gelten nur, solange die Maske lädt oder fehlt. Ist das Board leer,
+  // sieht man die Fläche aus dem Bild. Die Rollen stehen bei 1648 px (Boden des Raums).
+  boardArt: {
+    image: "assets/board/board.png",
+    mask: "assets/board/board_mask.png",
+    size:   { w: 2624, h: 1650 },
+    screen: { x: 149, y: 99, w: 2344, h: 1151 },
+    knob:   { x: 14, y: 545, w: 76, h: 215 }
+  },
+  // Platz für die Figur: Ragt das Board (samt Knopf) in die Figur hinein (kleine Fenster, schmalere
+  // Seitenverhältnisse - die Bühne im Popup ist 3:2, der Raum 16:9), rückt es nach rechts und wird
+  // nötigenfalls kleiner (Oberkante bleibt). figure = halbe Breite der Figur samt Haaren (Anteil der
+  // Fensterhöhe), gap/right = Abstand zur Figur bzw. zum rechten Rand (Anteil der Fensterbreite).
+  // null = Board immer genau dort, wo "board" sagt.
+  boardFit: { figure: 0.16, gap: 0.012, right: 0.012 },
 
   // ---- Schmales Layout: kein Board, Figur mittig ----
   // Umgeschaltet wird, sobald das Fenster schmaler ist als narrowBelowAspect
@@ -62,14 +85,17 @@ const STAGE = {
   // Augen ist (Maus auf Augenhöhe = geradeaus). Klein halten, sonst wirkt
   // der Blick schnell "zu tief", weil Chat und Board unterhalb liegen.
   lookPitchScale: 0.22,
-  groundShadow: { radius: 0.32, opacity: 0.35 }   // weicher Schatten unter den Füßen
+  // Weicher Schatten unter den Füßen: Bild (schwarz, Deckkraft = Schatten; Mitte = unter der Figur),
+  // gestreckt auf radius x 0.6 * radius (m). Fehlt das Bild, wird ein runder Verlauf gemalt.
+  groundShadow: { radius: 0.32, opacity: 0.35, image: "assets/effects/ground_shadow.png" }
 };
 
 const stageState = {
   debugCamera: false,     // Kamera mit der Maus drehen/zoomen (nur zum Testen)
   panelVisible: false,
   narrow: false,          // aktuelles Layout
-  framing: null           // aktueller (weich nachgeführter) Kamera-Ausschnitt
+  framing: null,          // aktueller (weich nachgeführter) Kamera-Ausschnitt
+  board: null             // Bildfläche des Boards nach STAGE.boardFit (Anteile der Bühne; layoutStage)
 };
 
 /* =========================================================================
@@ -112,21 +138,162 @@ function layoutStage() {
     left: left + "px", top: (H - sh) / 2 + "px", width: sw + "px", height: sh + "px",
     fontSize: sw / 100 + "px"           // 1em = 1 % der Raumbreite (Maße in viewer.css)
   });
-  const b = STAGE.board;
+  const b = stageState.board = fitBoard(boardRect(), left, (H - sh) / 2, sw, sh, W, H);
   Object.assign(boardUnitEl.style, {
     left: b.left * 100 + "%", top: b.top * 100 + "%",
     width: b.width * 100 + "%", height: b.height * 100 + "%"
   });
-  // Ständer reicht vom Board bis zum Boden des Raums
-  const floor = typeof ROOM !== "undefined" ? ROOM.floorY : 0.87;
-  boardUnitEl.style.setProperty("--leg", Math.max(0, (floor - b.top - b.height) * sh / (sw / 100)).toFixed(2) + "em");
   layoutChatAndPanel();
+}
+
+/** Ein Rechteck aus STAGE.boardArt (PNG-Pixel) relativ zur Bildfläche: 0..1 = Bildfläche, also
+    z. B. x < 0 links davon. Ohne part: das ganze Bild. */
+function boardArtPart(part) {
+  const a = STAGE.boardArt, s = a.screen, p = part || { x: 0, y: 0, w: a.size.w, h: a.size.h };
+  return { x: (p.x - s.x) / s.w, y: (p.y - s.y) / s.h, w: p.w / s.w, h: p.h / s.h };
+}
+
+/** Bildfläche des Boards in Anteilen der Bühne: STAGE.board, beim gezeichneten Raum mit der Höhe aus dem
+    Seitenverhältnis der Bildfläche im Bild (sonst würde das Bild verzerrt). */
+function boardRect() {
+  const b = Object.assign({}, STAGE.board), s = STAGE.boardArt && STAGE.boardArt.screen;
+  if (s && s.w > 0 && document.body.classList.contains("room-builtin"))
+    b.height = b.width * ROOM_SIZE.width / ROOM_SIZE.height * s.h / s.w;
+  return b;
+}
+
+/** Bild, Vorderteile und Knopf um die Bildfläche legen (in % von #board-unit = Bildfläche). */
+function placeBoardArt() {
+  const art = document.getElementById("board-art"), grip = document.getElementById("board-grip");
+  const front = document.getElementById("board-front");
+  const place = (el, r) => Object.assign(el.style, {
+    left: r.x * 100 + "%", top: r.y * 100 + "%", width: r.w * 100 + "%", height: r.h * 100 + "%"
+  });
+  const img = boardArtPart(), knob = boardArtPart(STAGE.boardArt.knob);
+  place(art, img);
+  place(front, img);
+  place(grip, knob);
+  // Nachwippen (viewer.css: settle): Bild und Bildfläche drehen um denselben Punkt (Mitte, etwas unter der Fläche)
+  art.style.transformOrigin = front.style.transformOrigin =
+    ((0.5 - img.x) / img.w * 100).toFixed(2) + "% " + ((1.3 - img.y) / img.h * 100).toFixed(2) + "%";
+}
+/* Maske zum Board (STAGE.boardArt.mask): Bildfläche (rot), Knopf (blau) und was vor dem Inhalt liegt (weiß).
+   Gelesen wird sie in Streifen über ein kleines Canvas (spart Speicher). Die weißen Teile kommen als kleine
+   Kacheln aus dem Board-Bild nach #board-front, das über dem Inhalt liegt. */
+const BOARD_MASK_TILE = 128;
+(function setupBoardArt() {
+  document.getElementById("board-art").src = STAGE.boardArt.image;
+  placeBoardArt();
+  loadBoardMask();
+})();
+
+function loadBoardMask() {
+  const a = STAGE.boardArt;
+  if (!a.mask || MODE === "companion") return;               // als Begleiter gibt es kein Board
+  const load = src => new Promise((resolve, reject) => {
+    const im = new Image();
+    im.onload = () => resolve(im);
+    im.onerror = () => reject(new Error(src));
+    im.src = src;
+  });
+  Promise.all([load(a.image), load(a.mask)]).then(([art, mask]) => {
+    const W = art.naturalWidth, H = art.naturalHeight, sx = W / mask.naturalWidth, sy = H / mask.naturalHeight;
+    const T = BOARD_MASK_TILE, mw = mask.naturalWidth, mh = mask.naturalHeight;
+    const strip = document.createElement("canvas");
+    strip.width = mw; strip.height = T;
+    const sg = strip.getContext("2d");
+    const red = [Infinity, Infinity, -1, -1], blue = [Infinity, Infinity, -1, -1], tiles = new Map();
+    const grow = (box, x, y) => { box[0] = Math.min(box[0], x); box[1] = Math.min(box[1], y); box[2] = Math.max(box[2], x); box[3] = Math.max(box[3], y); };
+    for (let y0 = 0; y0 < mh; y0 += T) {
+      const h = Math.min(T, mh - y0);
+      sg.clearRect(0, 0, mw, T);
+      sg.drawImage(mask, 0, y0, mw, h, 0, 0, mw, h);
+      const d = sg.getImageData(0, 0, mw, h).data;            // wirft bei file:// (fremder Ursprung) -> catch
+      for (let y = 0; y < h; y++) for (let x = 0; x < mw; x++) {
+        const i = (y * mw + x) * 4, r = d[i], g = d[i + 1], b = d[i + 2];
+        if (d[i + 3] < 200) continue;                             // blasse Vorlage, halbdurchsichtig: zählt nicht
+        if (r > 200 && g > 200 && b > 200) {                      // weiß: vor dem Inhalt
+          const key = Math.floor(x / T) + "," + (y0 / T);
+          let tile = tiles.get(key);
+          if (!tile) tiles.set(key, tile = new Uint8ClampedArray(T * T * 4));
+          tile[(y * T + x % T) * 4 + 3] = 255;
+        } else if (r > 170 && g < 110 && b < 110) grow(red, x, y0 + y);
+        else if (b > 170 && r < 110 && g < 150) grow(blue, x, y0 + y);
+      }
+    }
+    // Weiße Teile, die an den Rand der Bildfläche stoßen, ein paar Pixel über den Rand hinaus verlängern:
+    // Sonst blitzt genau an der Kante, wo der Inhalt endet, eine halbe Pixelreihe von ihm durch.
+    if (red[2] >= 0) {
+      const alphaAt = (x, y) => { const t = tiles.get(Math.floor(x / T) + "," + Math.floor(y / T)); return t ? t[((y % T) * T + x % T) * 4 + 3] : 0; };
+      const solid = (x, y) => {
+        if (x < 0 || y < 0 || x >= mw || y >= mh) return;
+        const key = Math.floor(x / T) + "," + Math.floor(y / T);
+        if (!tiles.has(key)) tiles.set(key, new Uint8ClampedArray(T * T * 4));
+        tiles.get(key)[((y % T) * T + x % T) * 4 + 3] = 255;
+      };
+      const [x0, y0, x1, y1] = red, E = 4;
+      for (let x = x0; x <= x1; x++) for (let k = 1; k <= E; k++) {
+        if (alphaAt(x, y0)) solid(x, y0 - k);
+        if (alphaAt(x, y1)) solid(x, y1 + k);
+      }
+      for (let y = y0; y <= y1; y++) for (let k = 1; k <= E; k++) {
+        if (alphaAt(x0, y)) solid(x0 - k, y);
+        if (alphaAt(x1, y)) solid(x1 + k, y);
+      }
+    }
+    const rect = box => box[2] < 0 ? null : { x: Math.round(box[0] * sx), y: Math.round(box[1] * sy),
+      w: Math.round((box[2] - box[0] + 1) * sx), h: Math.round((box[3] - box[1] + 1) * sy) };
+    a.size = { w: W, h: H };
+    if (rect(red)) a.screen = rect(red); else console.warn("Board-Maske: keine rote Bildfläche - es gelten die Zahlen in STAGE.boardArt");
+    if (rect(blue)) a.knob = rect(blue);
+    // Vorderteile: Kachel aus dem Board-Bild, nur wo die Maske weiß ist
+    const front = document.getElementById("board-front");
+    front.textContent = "";
+    for (const [key, alpha] of tiles) {
+      const [tx, ty] = key.split(",").map(Number), x = tx * T, y = ty * T;
+      const tw = Math.min(T, mw - x), th = Math.min(T, mh - y);
+      const cut = document.createElement("canvas"), m = document.createElement("canvas");
+      cut.width = m.width = tw; cut.height = m.height = th;
+      const tmp = new ImageData(T, T); tmp.data.set(alpha);
+      m.getContext("2d").putImageData(tmp, 0, 0);
+      const cg = cut.getContext("2d");
+      cg.drawImage(art, x * sx, y * sy, tw * sx, th * sy, 0, 0, tw, th);
+      cg.globalCompositeOperation = "destination-in";
+      cg.drawImage(m, 0, 0);
+      Object.assign(cut.style, { left: x / mw * 100 + "%", top: y / mh * 100 + "%", width: tw / mw * 100 + "%", height: th / mh * 100 + "%" });
+      front.appendChild(cut);
+    }
+    placeBoardArt();
+    layoutStage();
+    if (typeof room !== "undefined" && room.boardAside && typeof setBoardAside === "function")
+      setBoardAside(true, { instant: true, save: false });       // Lage "zur Seite" hängt an der Knopf-Breite
+    console.log("Board-Maske: Bildfläche", JSON.stringify(a.screen), "Knopf", JSON.stringify(a.knob), "-", tiles.size, "Kacheln vor dem Inhalt");
+  }).catch(e => console.warn("Board-Maske nicht verwendet (" + (e && e.message || e) + ") - es gelten die Zahlen in STAGE.boardArt"));
+}
+
+/** Board-Fläche (Anteile der Bühne) so verschieben/verkleinern, dass Board samt Knopf nicht in die
+    Figur ragt (STAGE.boardFit). sl/st/sw/sh = Lage der Bühne, W/H = Fenster (px). */
+function fitBoard(b, sl, st, sw, sh, W, H) {
+  const f = STAGE.boardFit;
+  if (!f || stageState.narrow) return Object.assign({}, b);
+  const img = boardArtPart();
+  let x = sl + b.left * sw, w = b.width * sw, h = b.height * sh;
+  const y = st + b.top * sh;
+  const outerL = x + img.x * w, outerR = x + (img.x + img.w) * w;
+  const minL = STAGE.character.screenX * W + f.figure * H + f.gap * W;
+  if (outerL < minL) {
+    const maxR = Math.max(W * (1 - f.right), outerR);          // wegen des rechten Rands nie kleiner als geplant
+    const s = Math.max(0.4, Math.min(1, (maxR - minL) / (outerR - outerL)));
+    w *= s; h *= s;
+    x = minL - img.x * w;
+  }
+  return { left: (x - sl) / sw, top: (y - st) / sh, width: w / sw, height: h / sh };
 }
 
 /** Lage des Boards an seinem Platz (Fenster-px) - auch wenn es gerade zur Seite gerollt ist.
     Danach richten sich Chat, Stationen und das Plugin auf dem Board. */
 function boardHomeRect() {
-  const s = stageEl.getBoundingClientRect(), b = STAGE.board;
+  const s = stageEl.getBoundingClientRect(), b = stageState.board || STAGE.board;
   const left = s.left + b.left * s.width, top = s.top + b.top * s.height;
   const width = b.width * s.width, height = b.height * s.height;
   return { left, top, width, height, right: left + width, bottom: top + height };
@@ -197,8 +364,9 @@ function showOnBoard(content, keepPlugin) {
   content = String(content || "");
   if (keepPlugin && boardPlugin.active) { boardPlugin.behind = content; return; }
   boardPlugin.active = false;                // neuer Inhalt löst ein Plugin auf dem Board ab
-  // Zur Seite gerolltes Board kommt zurück, wenn es etwas zu zeigen gibt (room.js)
-  if (content && content !== boardContent && boardIsAside() && ROOM.boardReturnsOnContent) setBoardAside(false);
+  // Zur Seite gerolltes Board kommt zurück, wenn es etwas zu zeigen gibt (room.js: ROOM.fetch). Die
+  // Startseite kommt schon beim Laden dieser Datei - room.js ist dann noch nicht da (Board steht ohnehin)
+  if (content && content !== boardContent && typeof bringBoardForContent === "function") bringBoardForContent();
   boardContent = content;
   const looksLikeUrl = /^(https?:|file:|\.{0,2}\/)|\.html?(\?|#|$)/i.test(content.trim());
   boardEl.classList.toggle("empty", !content);
@@ -218,6 +386,63 @@ function showOnBoard(content, keepPlugin) {
   }
 }
 function clearBoard() { showOnBoard(""); }
+
+/* ---- Stellen auf dem Board finden (Zeigestock, gestures.js: pointStickAt) ----
+   Gesucht wird im Dokument des Board-iframes (eigene Seiten und HTML-Text sind same-origin), in dieser
+   Reihenfolge:
+     1. ein Element mit data-ziel="…" (oder data-target), genau dieser Name - für Vorlagen, die Stellen
+        ausdrücklich benennen wollen (z. B. <div data-ziel="wetter">)
+     2. ein Element mit dieser id
+     3. der Text selbst: die erste sichtbare Stelle, an der das Wort steht (genau das Wort, per Range)
+   Liegt die Stelle außerhalb des sichtbaren Bereichs, scrollt das Board sie in die Mitte. */
+const _normTerm = s => String(s || "").toLowerCase().normalize("NFC").replace(/[_\s]+/g, " ").trim();
+function boardTargetRect(term) {
+  const want = _normTerm(term);
+  if (!want || boardEl.classList.contains("empty") || boardIsAside()) return null;
+  let doc;
+  try { doc = boardFrame.contentDocument; } catch (e) { return null; }   // fremde Seite (Web-Ansicht)
+  if (!doc || !doc.body) return null;
+  const visible = r => r.width > 0 && r.height > 0;
+  let rect = null, label = "";
+  const byAttr = [...doc.querySelectorAll("[data-ziel],[data-target],[id]")].find(el =>
+    [el.getAttribute("data-ziel"), el.getAttribute("data-target"), el.id].some(v => v && _normTerm(v) === want));
+  if (byAttr) {
+    byAttr.scrollIntoView && byAttr.scrollIntoView({ block: "nearest", inline: "nearest" });
+    const r = byAttr.getBoundingClientRect();
+    if (visible(r)) { rect = r; label = (byAttr.textContent || "").trim().slice(0, 40); }
+  }
+  if (!rect) {
+    const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const text = node.nodeValue || "";
+      const at = text.toLowerCase().normalize("NFC").indexOf(want);
+      if (at < 0) continue;
+      const parent = node.parentElement;
+      if (!parent || /^(script|style|noscript)$/i.test(parent.tagName)) continue;
+      const range = doc.createRange();
+      range.setStart(node, at);
+      range.setEnd(node, Math.min(text.length, at + want.length));
+      let r = range.getBoundingClientRect();
+      if (!visible(r)) continue;
+      const vh = doc.documentElement.clientHeight;
+      if (r.bottom < 0 || r.top > vh) {                     // außerhalb: in die Mitte scrollen
+        parent.scrollIntoView && parent.scrollIntoView({ block: "center" });
+        r = range.getBoundingClientRect();
+      }
+      rect = r; label = text.substr(at, want.length);
+      break;
+    }
+  }
+  if (!rect) return null;
+  // iframe-Koordinaten -> Seite (das Board kann per CSS skaliert sein)
+  const fr = boardFrame.getBoundingClientRect(), scale = fr.width / Math.max(1, boardFrame.offsetWidth);
+  const x0 = fr.left + (boardFrame.clientLeft + rect.left) * scale, y0 = fr.top + (boardFrame.clientTop + rect.top) * scale;
+  const out = { x: x0 + rect.width * scale / 2, y: y0 + rect.height * scale / 2,
+                w: rect.width * scale, h: rect.height * scale, label };
+  // nur, was im sichtbaren Board liegt
+  if (out.x < fr.left || out.x > fr.right || out.y < fr.top || out.y > fr.bottom) return null;
+  return out;
+}
 // Nach jedem Laden: Eingaben auf HTML-Inhalten (srcdoc) an die KI weiterreichen (assistant.js)
 boardFrame.addEventListener("load", () => { if (typeof hookBoardInput === "function") hookBoardInput(); });
 
@@ -241,7 +466,7 @@ function showPluginOnBoard(url) {
   if (!boardPlugin.active) boardPlugin.behind = boardContent;
   boardPlugin.active = true;
   boardPlugin.turn = true;
-  if (boardIsAside()) setBoardAside(false);  // ein Plugin braucht das Board an seinem Platz
+  if (boardIsAside()) bringBoardForContent(true);  // ein Plugin braucht das Board an seinem Platz
   boardEl.classList.remove("empty");
   boardFrame.removeAttribute("srcdoc");
   boardFrame.removeAttribute("sandbox");     // eigene Seite vom Asset-Server, braucht Skripte
@@ -516,7 +741,8 @@ function eyePosition(out) {
    Bodenschatten: weicher Fleck unter den Füßen, folgt der Figur
    ========================================================================= */
 let groundShadow = null;
-function addGroundShadow() {
+/** Ersatz, falls das Bild fehlt: runder Verlauf von schwarz zu durchsichtig. */
+function paintGroundShadow() {
   const size = 128, cv = document.createElement("canvas");
   cv.width = cv.height = size;
   const g = cv.getContext("2d");
@@ -525,15 +751,22 @@ function addGroundShadow() {
   grad.addColorStop(1, "rgba(0,0,0,0)");
   g.fillStyle = grad;
   g.fillRect(0, 0, size, size);
-  const mat = new THREE.MeshBasicMaterial({
-    map: new THREE.CanvasTexture(cv), transparent: true, depthWrite: false,
-    opacity: STAGE.groundShadow.opacity
-  });
-  const r = STAGE.groundShadow.radius;
-  groundShadow = new THREE.Mesh(new THREE.PlaneGeometry(r * 2, r * 1.2), mat);
+  return new THREE.CanvasTexture(cv);
+}
+function addGroundShadow() {
+  const S = STAGE.groundShadow;
+  const mat = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, opacity: S.opacity });
+  groundShadow = new THREE.Mesh(new THREE.PlaneGeometry(S.radius * 2, S.radius * 1.2), mat);
   groundShadow.rotation.x = -Math.PI / 2;
   groundShadow.position.y = 0.002;
   groundShadow.renderOrder = -1;
+  groundShadow.visible = false;                     // erst mit Bild - sonst kurz ein dunkles Rechteck
+  const show = map => { mat.map = map; mat.needsUpdate = true; groundShadow.visible = true; };
+  if (!S.image) show(paintGroundShadow());
+  else new THREE.TextureLoader().load(S.image, show, undefined, () => {
+    console.warn("Schattenbild nicht gefunden, wird gemalt: " + S.image);
+    show(paintGroundShadow());
+  });
   scene.add(groundShadow);
 }
 function updateGroundShadow() {

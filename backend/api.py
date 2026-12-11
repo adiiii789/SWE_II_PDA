@@ -10,6 +10,7 @@ das Popup nicht ein.
 from __future__ import annotations
 
 import atexit
+import datetime
 import logging
 import os
 import re
@@ -398,7 +399,19 @@ def proactive_message(occasion: str = proactive.DEMO) -> dict[str, Any]:
     vorgelesen (config.PROACTIVE_SPEAK). Gibt die Chat-Nachricht zurück. Darf aus jedem
     Thread aufgerufen werden; dauert so lange, wie das Sprachmodell braucht.
     """
+    if occasion == proactive.CALENDAR:
+        return _calendar_message()
     return _deliver_proactive(proactive.occasion(occasion), speak=config.PROACTIVE_SPEAK)
+
+
+def _calendar_message() -> dict[str, Any]:
+    """Makro Strg+Alt+P: Kalender von heute als proaktive Meldung - Tagesansicht in der Anzeige (intern aufs
+    Board), das Sprachmodell sagt, was noch ansteht. Ist der Kalender nicht erreichbar, steht der Grund im Chat.
+    Aus jedem Thread aufrufbar."""
+    result = _watch_tool("list_calendar_events", {"days": 1})
+    found = proactive.calendar_occasion(result.content, None if result.is_error else result.data,
+                                        datetime.datetime.now())
+    return _deliver_proactive(found, formulate=not result.is_error, speak=config.PROACTIVE_SPEAK)
 
 
 def _deliver_proactive(occasion: proactive.Occasion, formulate: bool = True, speak: bool = True,
@@ -571,7 +584,7 @@ def _available_tools() -> list[tuple[str, str]]:
 
 
 def companion_models() -> dict[str, Any]:
-    """3D-Modelle für den Begleiter (frontend/models, backend/companion_models.py):
+    """3D-Modelle für den Begleiter (frontend/miku/assets/models/figures, backend/companion_models.py):
     {"models": [{"id", "title", "url", "options"}], "start": Kennung des Startmodells oder "builtin"}.
     Die eingebaute Figur steht nicht in "models"."""
     models = list_companion_models(config.COMPANION_MODELS_DIR)

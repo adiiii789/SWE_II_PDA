@@ -86,7 +86,11 @@ const EXPRESSIONS = {
   annoyed:   { eyesHalf: 0.6, mouthPout: 0.4, browAngry: 0.3 },
   content:   { eyesHappy: 1.0, mouthSmirk: 0.6, browSmile: 0.6 },      // zufrieden, Augen ^^ (Verbeugen)
   engaged:   { browUp: 0.3, mouthSmirk: 0.25, eyesSharp: 0.2 },         // bei der Sache (Erklären)
-  petted:    { eyesHau: 1.0, mouthSmirk: 0.5, browSmile: 0.5 }          // gestreichelt: Augen >< (pet.js)
+  petted:    { eyesHau: 1.0, mouthSmirk: 0.5, browSmile: 0.5 },         // gestreichelt: Augen >< (pet.js)
+  sleepy:    { eyesHalf: 0.55, eyesDroopy: 0.6, browTroubled: 0.2 },    // müde (sleep.js)
+  asleep:    { mouthPout: 0.12 },                                        // schläft (Augen schließt sleep.js mit "Blinzeln")
+  yawn:      { mouthTriangle: 0.85, mouthWa: 0.45, eyesSqueeze: 0.8, browTroubled: 0.6 },   // gähnen
+  stretch:   { eyesSqueeze: 0.7, mouthWa: 0.35, browTroubled: 0.3 }     // sich strecken
 };
 
 const expr = {
@@ -175,6 +179,8 @@ function updateExpressions(dt) {
   addExpression(target, expr.mood.name, expr.mood.amount);
   if (idleEnabled || idleClipActive()) { updateIdleMicro(time); for (const [r, v] of Object.entries(expr.idle)) target[r] = (target[r] || 0) + v; }
   if (expr.gesture) addExpression(target, expr.gesture.name, expr.gesture.amount);
+  const tired = typeof sleepExpression === "function" ? sleepExpression() : null;   // müde / schläft (sleep.js)
+  if (tired) addExpression(target, tired.name, tired.amount);
   if (typeof pet !== "undefined" && pet.weight > 0.002) addExpression(target, "petted", pet.weight);
   if (expr.temp) {
     const k = (time - expr.temp.t0) / expr.temp.dur;
@@ -187,12 +193,18 @@ function updateExpressions(dt) {
   const speaking = typeof isSpeaking === "function" && isSpeaking() ? 1 : 0;
   expr.speak = damp(expr.speak || 0, speaking, 10, dt);
 
+  // Im Schlaf (sleep.js) schließt "Blinzeln" die Augen - andere Augenformen (Stimmung, Mikromimik, müde)
+  // treten im selben Maß zurück, sonst liegen zwei Lid-Formen übereinander; der Mund wird ruhig
+  const sleepClose = typeof sleepEyeClose === "function" ? sleepEyeClose() : 0;
   eyeClosedness = 0;
   const roles = new Set([...Object.keys(target), ...Object.keys(expr.weights)]);
   for (const role of roles) {
     let goal = clamp(target[role] || 0, 0, 1);
     if (EYE_SHUTTERS.has(role) && goal >= EYE_SHUT_FROM) goal = 1;
     if (MOUTH_ROLES.has(role)) goal *= 1 - 0.75 * expr.speak;
+    if (sleepClose > 0 && role !== "blink" && role.startsWith("eyes")) goal *= 1 - sleepClose;
+    if (sleepClose > 0 && MOUTH_ROLES.has(role) && role !== "mouthPout") goal *= 1 - 0.9 * sleepClose;
+    if (sleepClose > 0 && role.startsWith("brow")) goal *= 1 - sleepClose;           // Brauen locker
     if (!expr.vel[role]) expr.vel[role] = { v: 0 };
     // weich mit Beschleunigen und Abbremsen (statt linear)
     let w = clamp(smoothDamp(expr.weights[role] || 0, goal, expr.vel[role], 0.12, dt), 0, 1);

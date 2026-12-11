@@ -12,7 +12,7 @@
 
    Von außen nutzbar (z. B. aus Python per runJavaScript oder vom Board):
      walkTo("Board links")                 -> Promise, true wenn angekommen
-     walkTo({ sx: 0.6, face: "left" })     -> beliebiger Punkt
+     walkTo({ sx: 0.6, face: "left" })     -> beliebiger Punkt (tempo: 1.5 = anderthalbmal so schnell)
      goHome()                              -> zurück zur Startposition
      getStations()                         -> Namen der Stationen im aktuellen Layout
    Beispiel Präsentation:
@@ -75,14 +75,19 @@ function screenXToWorld(sx, z = 0) {
   return camX + (sx * 2 - 1) * tanHalf * (dist - z) * aspect;
 }
 
-/** Zur Station gehen. target: Name oder {sx | x, z, face}. Liefert ein Promise:
-    true = angekommen, false = unterwegs abgebrochen (neues Ziel, Clip, Stopp). */
+/** Zur Station gehen. target: Name oder {sx | x, z, face | yaw, tempo, shuffle}. Liefert ein Promise:
+    true = angekommen, false = unterwegs abgebrochen (neues Ziel, Clip, Stopp).
+    yaw: Blickrichtung am Ziel in rad (statt face); shuffle: in Blickrichtung bleiben und seitlich/rückwärts
+    treten statt sich zum Ziel zu drehen (für kurze Wege, z. B. vor den Stuhl). Sitzt sie gerade, steht sie
+    erst auf (chair.js). */
 function walkTo(target) {
   const st = typeof target === "string" ? findStation(target) : target;
   if (!st || !modelRoot) {
     console.warn("Station nicht gefunden: " + target);
     return Promise.resolve(false);
   }
+  if (typeof chairNeedsStandUp === "function" && chairNeedsStandUp())
+    return ensureStanding().then(ok => (ok ? walkTo(target) : false));
   cancelWalkTarget();                                   // vorheriges Ziel verwerfen
   if (typeof currentAction !== "undefined" && currentAction) stopClip();
   idleEnabled = true;                                   // Atmen + Blick laufen beim Gehen weiter
@@ -92,12 +97,14 @@ function walkTo(target) {
   return new Promise(resolve => {
     walk.target = {
       name: st.name || null,
+      tempo: st.tempo > 0 ? st.tempo : 1,          // schneller/langsamer laufen (walk.js: walkTempo)
+      shuffle: !!st.shuffle,
       pos: () => {
         if (st.x != null) return { x: st.x, z: st.z || 0 };
         const sx = stationScreenX(st);
         return { x: sx == null ? 0 : screenXToWorld(sx, st.z || 0), z: st.z || 0 };
       },
-      yaw: face.yaw,
+      yaw: isFinite(st.yaw) ? st.yaw : face.yaw,
       done: ok => {
         if (ok && st.name) currentStation = st.name;
         if (!ok) currentStation = null;

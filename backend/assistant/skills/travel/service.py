@@ -116,7 +116,7 @@ class TravelService:
             started = [event for event in events if event.start <= now and event.start.date() == now.date()]
             last = max(started, key=lambda event: event.end, default=None)
             if last is not None and now < last.end + datetime.timedelta(hours=settings.home_trip_hours):
-                return self._home_trip(last, now, fresh_after)
+                return self._home_trip(last, now, settings, fresh_after)
         if target is None:
             return None
         previous = [event for event in events if event.end <= target.start
@@ -125,7 +125,8 @@ class TravelService:
             origin, source = previous[-1].location, previous[-1].title
         else:
             origin, source = self.home_address(), "home"
-        key = (target.id, target.updated, target.start, target.location, origin)
+        # Mit den Einstellungen: Ein neues Ortskürzel (oder Verkehrsmittel, Zeitwert …) rechnet neu
+        key = (target.id, target.updated, target.start, target.location, origin, settings)
         if self._stale(key, now, fresh_after):
             self._trips = {key: Trip(target, source, self.plan(origin, target.location, target.start), planned_at=now)}
         return self._trips[key]
@@ -135,13 +136,13 @@ class TravelService:
         trip = self._trips.get(key)
         return trip is None or (fresh_after is not None and (trip.planned_at is None or now - trip.planned_at > fresh_after))
 
-    def _home_trip(self, last: CalendarEvent, now: datetime.datetime,
+    def _home_trip(self, last: CalendarEvent, now: datetime.datetime, settings: TravelSettings,
                    fresh_after: datetime.timedelta | None = None) -> Trip | None:
         home = self.home_address()
         if last.location.strip().casefold() == home.strip().casefold():
             return None   # der letzte Termin ist zu Hause
         depart = last.end if now <= last.end else _rounded(now)
-        key = ("home", last.id, last.updated, depart, last.location, home)
+        key = ("home", last.id, last.updated, depart, last.location, home, settings)
         if self._stale(key, now, fresh_after):
             self._trips = {key: Trip(last, last.title, self.plan(last.location, home, depart_after=depart), home=True,
                                      planned_at=now)}
@@ -241,6 +242,10 @@ class TravelService:
         journey = source.latest_journey(start, end, latest_arrival, **search, not_before=self.clock())
         if journey is None:   # rechtzeitig fährt nichts mehr: die nächste ab jetzt (die Ansicht sagt "zu spät")
             journey = source.earliest_journey(start, end, self.clock(), **search)
+            # Käme die doch rechtzeitig an, hat die Suche nur nichts Passendes geliefert (z. B. alle
+            # Umstiege kürzer als eingestellt): dann die nächste Auskunft fragen, statt jetzt loszuschicken
+            if journey is not None and journey.arrival <= latest_arrival:
+                return None
         return journey
 
     def _train(self, client: OpenRouteService, start: Place, end: Place, arrive_by: datetime.datetime | None,

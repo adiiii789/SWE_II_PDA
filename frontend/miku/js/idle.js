@@ -152,7 +152,8 @@ const FIDGETS = {
 const fidget = { type: null, t0: 0, next: 6, v: 0, heel: 0, side: 1 };
 function updateFidget(time) {
   fidget.v = 0; fidget.heel = 0;
-  const busy = gesture || walk.weight > 0.05 || walk.target || (typeof pet !== "undefined" && pet.active);
+  const busy = gesture || walk.weight > 0.05 || walk.target || (typeof pet !== "undefined" && pet.active) ||
+               (typeof sitAmount === "function" && sitAmount() > 0.01);       // im Sitzen keine Eigenheiten im Stand
   if (busy) { fidget.type = null; fidget.next = Math.max(fidget.next, time + 2); return; }
   if (!fidget.type && time >= fidget.next && IDLE.fidgetAmount > 0) {
     const types = Object.keys(FIDGETS);
@@ -212,8 +213,9 @@ function applyIdle(time, w) {
   }
   rotate(rig.head, AXIS.x, IDLE.headPitch * w);
   // Ganze Figur ins Lot bringen: Das Modell steht von Haus aus mit den Hüften
-  // vor den Knöcheln (~2-3° Vorlage). Gemessen wird Knöchelmitte -> Augen.
-  levelBody(w);
+  // vor den Knöcheln (~2-3° Vorlage). Gemessen wird Knöchelmitte -> Augen. Im Sitzen nicht (sit.js) -
+  // da sitzt sie hinter ihren Füßen und würde sonst nach vorne kippen.
+  levelBody(w * (1 - (typeof sitAmount === "function" ? sitAmount() : 0)));
 
   // 1) Atmen: einatmen etwas schneller als ausatmen, danach eine kleine Pause.
   //    Brust hebt sich, Schultern gehen mit, der Kopf gleicht aus.

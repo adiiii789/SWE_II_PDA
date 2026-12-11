@@ -62,6 +62,11 @@ class ApplicationTest(unittest.TestCase):
 
     def test_tray_is_configured(self):
         self.assertTrue(self.application.tray.toolTip().startswith(config.APP_NAME))
+        # Strg+Alt+P zeigt den Kalender von heute, das Tray-Menü weiter die Vorführung
+        with mock.patch.object(self.application.proactive, "fire") as fire:
+            self.application.hotkey.triggered.emit()
+            self.application.tray.proactive_test_requested.emit()
+        self.assertEqual(fire.call_args_list, [mock.call("calendar"), mock.call("demo")])
 
     def test_left_click_toggles_popup_and_notice_click_opens_it(self):
         # Ein Test statt zwei: jede Application startet ein eigenes Chromium, zu viele davon

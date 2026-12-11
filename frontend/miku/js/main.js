@@ -51,8 +51,9 @@ function init() {
   });
 
   const loader = new THREE.GLTFLoader();
-  loader.load("./models/model.glb",
+  loader.load("./assets/models/miku/model.glb",
     function (gltf) {
+      const withoutShapeKeys = new Set();   // Meshes, an denen die Shape Keys nichts bewegen (Namen)
       gltf.scene.traverse((child) => {
         if (child.isMesh) {
           const mat = child.material;
@@ -64,11 +65,14 @@ function init() {
           prepareMeshMaterials(child);
 
           if (child.morphTargetInfluences && child.morphTargetInfluences.length > 0) {
-            morphMeshes.push(child);   // Shape Keys: Zugriff über expressions.js / face.js
-            console.log(`Mesh geladen: ${child.name}, MorphTargets:`, Object.keys(child.morphTargetDictionary));
+            if (keepShapeKeysIfUsed(child)) morphMeshes.push(child);   // Shape Keys: expressions.js / face.js
+            else withoutShapeKeys.add(child.name);
           }
         }
       });
+      if (morphMeshes.length) console.log("Shape Keys:", Object.keys(morphMeshes[0].morphTargetDictionary).join(", "),
+                                          "- an", morphMeshes.map(m => m.name).join(", "));
+      if (withoutShapeKeys.size) console.log("Leere Shape Keys weggelassen (spart Grafikspeicher): " + [...withoutShapeKeys].join(", "));
 
       // Ohne WebGL 2 kann three.js nur 4 Shape Keys gleichzeitig zeigen, wenn
       // sie auch Normalen verschieben (8 ohne). Die Normalen-Anteile sind für
@@ -88,10 +92,13 @@ function init() {
       applyRenderStyle();
       buildStyleSection(document.getElementById("anim-panel"));
       indexBones(gltf.scene);
+      if (typeof setupProps === "function") setupProps(gltf.scene);   // Stuhl, Zeigestock (chair.js)
       document.getElementById("hint").style.display = "none";
 
-      // Eigene Animationen aus Blender (Actions im GLB) - siehe clips.js
-      const skipped = setupClips(gltf.scene, gltf.animations || []);
+      // Eigene Animationen aus Blender (Actions im GLB) - siehe clips.js. Spuren für Shape Keys, die es
+      // nicht mehr gibt (keepShapeKeysIfUsed), entfallen - der Mixer müsste sie sonst jedes Bild rechnen.
+      const animations = (gltf.animations || []).map(clip => dropShapeKeyTracks(clip, withoutShapeKeys));
+      const skipped = setupClips(gltf.scene, animations);
       setupAnimationPanel(skipped);
       playAnimation(IDLE_NAME);   // Standard: Idle aus Blender (clips.js), sonst prozedural
     },
@@ -100,7 +107,7 @@ function init() {
       console.error("❌ Fehler beim Laden:", error);
       document.getElementById("hint").innerHTML =
         "⚠️ Modell nicht gefunden.<br>Bitte <b>model.glb</b> nach " +
-        (PDA_HOST ? "<code>frontend/miku/models/</code> legen (Git LFS: <code>git lfs pull</code>)."
+        (PDA_HOST ? "<code>frontend/miku/assets/models/miku/</code> legen (Git LFS: <code>git lfs pull</code>)."
                   : "<code>scripts/_a3d/viewer/models/</code> kopieren und das Plugin neu öffnen.");
     }
   );
@@ -116,13 +123,69 @@ function init() {
 }
 
 /* -------------------------
+   Shape Keys nur dort, wo sie etwas bewegen
+   -------------------------
+   In Blender ist Miku ein Objekt mit 45 Shape Keys (Mimik). Im glTF wird daraus ein Mesh je Material,
+   und JEDES trägt alle 45 - auch Körper, Haare und Kleidung, an denen sie nichts verschieben. three.js
+   legt sie trotzdem vollständig auf die Grafikkarte (als Textur und als Vertex-Puffer) und rechnet sie
+   bei jeder Mimik für alle Vertices mit: rund 50 MB Grafik- und 50 MB Arbeitsspeicher für Nullen.
+   Hier fallen sie beim Laden weg; die Datei (und die .blend) bleiben, wie sie sind. */
+const SHAPE_KEY_MIN = { position: 1e-5, normal: 1e-4 };   // kleiner = Rundungsrauschen des Exports
+
+/** true, wenn ein Shape Key des Meshes wirklich etwas verschiebt - sonst werden alle entfernt. */
+function keepShapeKeysIfUsed(mesh) {
+  const morph = mesh.geometry.morphAttributes;
+  for (const key of Object.keys(morph)) {
+    const min = SHAPE_KEY_MIN[key];
+    if (min === undefined) return true;                    // z. B. Farb-Keys: nicht anfassen
+    for (const attr of morph[key]) {
+      const a = attr.isInterleavedBufferAttribute ? null : attr.array;
+      if (!a) return true;
+      for (let i = 0; i < a.length; i++) if (a[i] > min || a[i] < -min) return true;
+    }
+  }
+  mesh.geometry.morphAttributes = {};                       // three.js rechnet ohne Shape Keys
+  return false;
+}
+
+/** Spuren eines Clips entfernen, die Shape Keys der genannten Meshes animieren (ohne Wirkung). */
+function dropShapeKeyTracks(clip, meshNames) {
+  if (!meshNames.size) return clip;
+  clip.tracks = clip.tracks.filter(t => !(t.name.endsWith(".morphTargetInfluences") &&
+                                          meshNames.has(t.name.slice(0, t.name.lastIndexOf(".")))));
+  return clip;
+}
+
+/* -------------------------
    Animate Loop
-   ------------------------- */
+   -------------------------
+   Bildrate: höchstens renderStyle.maxFps Bilder pro Sekunde (Panel "Darstellung", Standard 60). Ohne
+   Grenze zeichnet ein 144-Hz-Monitor 144 Bilder pro Sekunde - mehr als die doppelte Arbeit für Grafikkarte
+   und Prozessor, ohne dass sich die Figur sichtbar flüssiger bewegt. Gezeichnet wird jedes n-te Bild des
+   Bildschirms, damit der Takt gleichmäßig bleibt: 144 Hz -> 72, 120 Hz -> 60, 165 Hz -> 55, 60 Hz -> 60.
+   Die Haarphysik rechnet ohnehin in festen 1/60-s-Schritten (physics.js). */
 const __clock = new THREE.Clock();
-function animate() {
+const frameGate = { last: 0, period: 1000 / 60, count: 0 };
+
+/** Ist in diesem Bild des Bildschirms ein neues fällig? (now = Zeitstempel von requestAnimationFrame) */
+function frameDue(now) {
+  const d = now - frameGate.last;
+  frameGate.last = now;
+  if (d > 0 && d < 100) frameGate.period += (d - frameGate.period) * 0.05;   // Bildwiederholrate schätzen
+  const fps = renderStyle.maxFps;
+  if (!(fps > 0)) return true;
+  const every = Math.max(1, Math.floor(1000 / fps / frameGate.period + 0.3));
+  if (++frameGate.count < every) return false;
+  frameGate.count = 0;
+  return true;
+}
+
+function animate(now) {
   requestAnimationFrame(animate);
+  if (!frameDue(now || performance.now())) return;
   const __dt = Math.min(__clock.getDelta(), 0.1);
   updatePose(__dt);
+  if (typeof updateProps === "function") updateProps(__dt);   // Stuhl folgt den Händen, Zeigestock (chair.js)
   updateGroundShadow();
   updateStageFraming(__dt);           // Figur gleitet bei Layoutwechsel an die neue Stelle
   updateRoom(__dt);                   // Wind bei offenem Fenster (room.js)

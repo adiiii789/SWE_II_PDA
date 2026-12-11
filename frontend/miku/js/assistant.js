@@ -161,7 +161,30 @@ function avatarAbilities() {
     if (EXPRESSIONS[key] && !seen.has(key)) { seen.add(key); expressions.push(alias); }
   }
   const expressionsEn = [...seen];                                  // englisch = Schlüssel aus EXPRESSIONS
-  return { gestures, gestures_en: gesturesEn, expressions, expressions_en: expressionsEn, stations: getStations() };
+  const gestureHints = {};
+  for (const n of offered) if (typeof GESTURE_HINTS !== "undefined" && GESTURE_HINTS[n]) gestureHints[normName(n)] = GESTURE_HINTS[n];
+  return { gestures, gestures_en: gesturesEn, expressions, expressions_en: expressionsEn, stations: getStations(),
+           gesture_hints: gestureHints, scene: avatarScene() };
+}
+
+/** Wo die Figur steht und was um sie herum ist - damit das Modell passend zeigt (avatar.py: scene).
+    view: buehne (Raum mit Board) | schmal (Raum ohne Board) | begleiter (nur die Figur)
+    board: da | weg (zur Seite gerollt); board_side: wo das Board von der Figur aus liegt (Sicht des
+    Zuschauers): rechts | links | hinter; board_content: leer | webseite | plugin | inhalt; station: Name oder null */
+function avatarScene() {
+  const view = MODE === "companion" ? "begleiter" : stageState.narrow ? "schmal" : "buehne";
+  const scene = { view, station: walk.target ? null : currentStation };
+  const hasBoard = view === "buehne" && document.body.classList.contains("room-builtin");
+  if (!hasBoard) return scene;
+  scene.board = room.boardAside ? "weg" : "da";
+  scene.board_content = boardPlugin.active ? "plugin" : !boardContent ? "leer"
+    : /^board\/web\.html/.test(boardContent) ? "webseite" : "inhalt";
+  if (modelRoot && typeof camera !== "undefined" && !room.boardAside) {
+    const v = new THREE.Vector3().setFromMatrixPosition(modelRoot.matrixWorld).project(camera);
+    const x = (v.x + 1) / 2 * window.innerWidth, r = boardHomeRect(), edge = r.width * 0.15;
+    scene.board_side = x < r.left + edge ? "rechts" : x > r.right - edge ? "links" : "hinter";
+  }
+  return scene;
 }
 
 async function requestAssistantReply(text) {

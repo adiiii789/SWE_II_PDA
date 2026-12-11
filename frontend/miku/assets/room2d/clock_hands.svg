@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Uhrzeiger (Stunde, Minute, Sekunde): room.js dreht #clock-h, #clock-m, #clock-s um die Mitte 520/58.
+     Teil des gezeichneten Raums (js/room.js), frei bearbeitbar (z. B. Inkscape). Die viewBox ist die Lage im Raum (Koordinaten wie ein 1920 x 1080 großes Bild).
+     Bitte erhalten: id- und class-Angaben (Klicks, Animationen, Tageszeit) und <title> (Tooltip).
+     Farben mit Klasse stop-…/fill-…/stroke-… wechseln mit der Tageszeit: Hier steht die Farbe für den Tag,
+     Abend und Nacht stehen in css/viewer.css (#room.tod-evening / .tod-night). -->
+<svg xmlns="http://www.w3.org/2000/svg" width="84" height="84" viewBox="478 16 84 84">
+  <line id="clock-h" x1="520" y1="58" x2="520" y2="38" stroke="#2c3e55" stroke-width="5" stroke-linecap="round"/>
+  <line id="clock-m" x1="520" y1="58" x2="520" y2="28" stroke="#2c3e55" stroke-width="3.5" stroke-linecap="round"/>
+  <line id="clock-s" x1="520" y1="64" x2="520" y2="25" stroke="#ff6b8b" stroke-width="1.6" stroke-linecap="round"/>
+  <circle cx="520" cy="58" r="4" fill="#2c3e55"/>
+</svg>

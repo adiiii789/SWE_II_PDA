@@ -61,6 +61,20 @@ function buildStyleSection(panel) {
     row.append(text, input, out);
     add(row);
   }
+  // Bildrate (main.js: frameDue): weniger Bilder = weniger Arbeit für Grafikkarte und Prozessor
+  const fps = document.createElement("button");
+  fps.title = "Wie oft die Figur neu gezeichnet wird. 60 reicht für flüssige Bewegung, 30 spart weiter, " +
+              "\"wie der Bildschirm\" zeichnet bei 144 Hz auch 144 Bilder pro Sekunde.";
+  const showFps = () => {
+    fps.textContent = "🎞 Bildrate: " + (renderStyle.maxFps > 0 ? "höchstens " + renderStyle.maxFps + " Bilder/s" : "wie der Bildschirm");
+  };
+  fps.onclick = () => {
+    const i = MAX_FPS_STEPS.indexOf(renderStyle.maxFps);
+    renderStyle.maxFps = MAX_FPS_STEPS[(i + 1) % MAX_FPS_STEPS.length];
+    showFps(); saveDisplaySettings();
+  };
+  showFps(); updaters.push(showFps);
+  add(fps);
   updateDisplayPanel = () => updaters.forEach(f => f());
   buildLookSection(panel);              // direkt darunter, damit es ohne Scrollen sichtbar ist
   buildVoiceSection(panel);             // Stimme + Lautstärke (voice.js)
@@ -101,6 +115,9 @@ function setupAnimationPanel(skippedClips = 0) {
   panel.appendChild(stopBtn);
 
   buildStationSection(panel);           // Stationen für Präsentationen (stations.js)
+  if (typeof buildChairSection === "function") buildChairSection(panel);   // Stuhl: hinsetzen, aufstehen (chair.js)
+  if (typeof buildSleepSection === "function") buildSleepSection(panel);   // müde, einschlafen, aufwecken (sleep.js)
+  if (typeof buildReadSection === "function") buildReadSection(panel);     // im Sitzen lesen (read.js)
   if (document.body.classList.contains("room-builtin")) buildRoomSection(panel);   // Raum: Board, Fenster, Licht (room.js)
   buildRoom3dSection(panel);            // 3D-Raum: Lage einstellen (room3d.js)
 

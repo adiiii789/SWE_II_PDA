@@ -352,10 +352,13 @@ legt neue Listen an. Tasks nutzt dieselbe Anmeldung wie der Kalender.
 
 ### Proaktive Meldungen
 
-EVE kann sich **von sich aus** melden. Zum Vorführen gibt es ein Test-Makro: **⌘+⌥+P** (macOS) bzw.
-**Strg+Alt+P** (Windows), auch bei geschlossenem Popup, oder Rechtsklick aufs Symbol → „Proaktive
-Meldung testen“. Das Sprachmodell formuliert dann eine kurze Meldung, das Popup öffnet sich von
-selbst, die Meldung erscheint mit 🔔 im Chat und wird vorgelesen. Man kann direkt darauf antworten.
+EVE kann sich **von sich aus** melden. **⌘+⌥+P** (macOS) bzw. **Strg+Alt+P** (Windows) holt den
+**Kalender von heute**, auch bei geschlossenem Popup: Das Popup öffnet sich von selbst, die Tagesansicht
+erscheint in der Anzeige (intern auf Mikus Board), und das Sprachmodell sagt kurz, was heute noch ansteht -
+mit 🔔 im Chat und vorgelesen; „Kalender anzeigen“ im Chat holt die Ansicht zurück. Ohne Sprachmodell listet
+EVE die anstehenden Termine selbst auf, ohne Google-Anmeldung meldet sie, warum der Kalender fehlt.
+Zum Vorführen ohne Kalender: Rechtsklick aufs Symbol → „Proaktive Meldung testen“. Man kann auf jede
+Meldung direkt antworten.
 
 Läuft gerade ein Spiel oder Video im Vollbild, schiebt sich das Popup nicht darunter: Es erscheint ganz oben und ohne
 dem Spiel den Fokus zu nehmen (Vollbild-Spiele minimieren sich sonst gern) - auf dem Bildschirm mit dem Symbol oder,
@@ -440,7 +443,7 @@ oder bevor eine proaktive Meldung erscheint.
 nur diesen Ordner aus, nur auf 127.0.0.1 und mit Token für alles Dynamische (Stimme, Vorschaubilder, Einstellungen).
 `PDA_MIKU=0` schaltet Miku ganz ab. Der 3D-Raum „Arona room“ ist von C4_62195 (Sketchfab, CC BY 4.0).
 
-**Lizenz des Miku-Modells:** Die Figur (`frontend/miku/models/model.glb`) beruht auf **„Appearance Miku あぴミク“**
+**Lizenz des Miku-Modells:** Die Figur (`frontend/miku/assets/models/miku/model.glb`) beruht auf **„Appearance Miku あぴミク“**
 von **ままま (mamamana)**, Physik-Setup von アラン・スミシー - <https://piapro.jp/t/KPU3>. Das Modell ist frei
 verwendbar, aber **nur für nicht-kommerzielle Zwecke**; der Name des Autors muss genannt werden. Bearbeiten ist im
 Rahmen der Piapro Character License (PCL) erlaubt. Appearance Miku © Angel Project/ASCII Media Works Inc.,
@@ -508,7 +511,7 @@ im Ladebildschirm.
 Neben dem Popup kann ein **3D-Begleiter** stehen, der den Zustand des Assistenten zeigt (bereit, hört
 zu, denkt, spricht). Unter **⚙ Einstellungen → Begleiter** lässt er sich ein- und ausblenden, die
 Seite wählen und die **Figur** austauschen. Zur Auswahl steht jede `.glb`/`.gltf` in
-[frontend/models/](frontend/models/) (dazu immer die eingebaute Figur); `PDA_COMPANION_MODEL` kann auf
+[frontend/miku/assets/models/figures/](frontend/miku/assets/models/figures/) (dazu immer die eingebaute Figur); `PDA_COMPANION_MODEL` kann auf
 eine andere Datei zeigen, `PDA_COMPANION=0` schaltet den Begleiter ganz ab.
 
 Eine gleichnamige `.json` neben dem Modell passt es an:
@@ -548,11 +551,13 @@ mcp_servers.json        MCP-Server, deren Werkzeuge der Assistent nutzt
 .env.example            Vorlage für die .env (Keys und Zugangsdaten)
 mcp_servers/            eigene MCP-Server (eigene Prozesse): pda_server.py, Mail, Kalender, Tasks, Wetter/Börse
 frontend/               läuft im Browser: Popup, Einstellungen, Chats, Designs, Begleiter, Ladebildschirm
-  miku/                 Miku-Viewer aus der Toolbar (three.js, Raum, Board; Modelle per Git LFS)
+  miku/                 Miku-Viewer aus der Toolbar (three.js, Raum, Board)
+    assets/             alle Bilder und Modelle: models/miku (Figur + .blend), models/room (3D-Raum),
+                        models/figures (Begleiter-Figuren), board (Bild + Maske), sky, room2d (gezeichneter Raum als SVG),
+                        effects (Lichtnetz, Bodenschatten), backgrounds (Git LFS für miku/room)
   character.js          Bühne (intern) bzw. Miku als Begleiter (extern) im Popup
 miku_tts/               Miku-Stimme: Edge-TTS + RVC als eigener Dienst mit eigener venv (setup_tts.bat)
   templates/            Jinja2-Templates für den Anzeigebereich
-  models/               3D-Modelle für den Begleiter
 backend/                läuft in Python
   api.py                Schnittstelle zum Frontend (nur diese Funktionen sieht das JavaScript)
   events.py             Ereignisse vom Backend ans Frontend (Push)

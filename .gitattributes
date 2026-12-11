@@ -1,3 +1,6 @@
-frontend/miku/models/**/*.glb filter=lfs diff=lfs merge=lfs -text
-frontend/miku/models/*.glb filter=lfs diff=lfs merge=lfs -text
-frontend/miku/models/room/textures/* filter=lfs diff=lfs merge=lfs -text
+frontend/miku/assets/models/miku/*.glb filter=lfs diff=lfs merge=lfs -text
+frontend/miku/assets/models/room/**/*.glb filter=lfs diff=lfs merge=lfs -text
+frontend/miku/assets/models/room/*.glb filter=lfs diff=lfs merge=lfs -text
+frontend/miku/assets/models/room/textures/* filter=lfs diff=lfs merge=lfs -text
+frontend/miku/assets/models/miku/*.blend filter=lfs diff=lfs merge=lfs -text
+frontend/miku/assets/models/miku/*.blend1 filter=lfs diff=lfs merge=lfs -text

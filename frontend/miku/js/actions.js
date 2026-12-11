@@ -62,7 +62,8 @@ const GESTURE_ALIASES = {
   "nod": "Nicken", "shake head": "Kopfschütteln", "bow": "Verbeugen", "wave": "Winken",
   "tilt head": "Kopf neigen", "point right": "Nach rechts zeigen", "present": "Präsentieren",
   "explain": "Argumentieren", "important point": "Wichtiger Punkt", "shrug": "Achselzucken",
-  "think": "Nachdenken", "clap": "Klatschen", "push": "Schieben", "pull": "Heranziehen"
+  "think": "Nachdenken", "clap": "Klatschen", "push": "Schieben", "pull": "Heranziehen",
+  "pointer": "Zeigestock", "stick": "Zeigestock"
 };
 
 const MOTION_FUNCTIONS = {
@@ -147,6 +148,8 @@ function executeAction(a) {
     case "gesture": {
       if (nf === "streicheln" || nf === "pet") { petHead(actionNumber(a.arg) > 0 ? actionNumber(a.arg) : 2.5); return null; }
       const name = gestureName(f);
+      // [geste.zeigestock(wetter)]: auf diese Stelle des Boards zeigen - wartet, bis sie dort steht
+      if (name && a.arg && GESTURES[name].prop === "stick" && typeof pointStickAt === "function") return pointStickAt(a.arg);
       if (name) { playGesture(name); return null; }
       const face = expressionName(f);                 // falsche Kategorie erwischt (z. B. [gesture.happy])
       if (face) { setExpression(face, 1, ACTIONS.expressionSeconds); return null; }
@@ -203,11 +206,14 @@ function executeAction(a) {
 let actionToken = 0;
 // Aktionen, die der Ablauf abwartet (statt sie mit dem nächsten Ton zu starten): Laufen, Pause
 const ACTION_WAITS = new Set(["walk", "pause"]);
+// Aktionen, die auch im Sitzen gehen (chair.js) - für alle anderen steht sie vorher auf
+const ACTIONS_SEATED = new Set(["expression", "mood", "pause", "room"]);
 
 /** Text mit [Aktionen] der Reihe nach ausführen (Text wird gesprochen). Promise endet am Schluss
     (true = komplett, false = von einer neueren Nachricht abgebrochen). */
 async function runActions(message, onSpeechStart) {
   const token = ++actionToken;
+  if (typeof noteActivity === "function") noteActivity();     // Stuhl: es ist etwas los (chair.js)
   // onSpeechStart: einmal, sobald die Stimme einsetzt (ohne Stimme: vor dem ersten Text, sonst am Ende)
   let speechStarted = false;
   const speechStart = () => {
@@ -224,7 +230,6 @@ async function runActions(message, onSpeechStart) {
 
 async function runActionParts(message, token, speechStart) {
   stopSpeaking();
-  if (typeof cancelWalkTarget === "function") cancelWalkTarget();
   const parts = parseActions(String(message || ""));
   const speakable = text => /[\p{L}\p{N}]/u.test(text);   // reine Satzzeichen nicht sprechen
 
@@ -232,6 +237,24 @@ async function runActionParts(message, token, speechStart) {
   // gehen erst los, wenn dessen Ton fertig ist - sonst winkt die Figur Sekunden vor dem "Hallo".
   const texts = parts.filter(p => p.text).map(p => stripActions(p.text)).filter(speakable);
   const prepared = typeof prepareSpeech === "function" ? prepareSpeech(texts) : null;
+  // Holt Miku gerade das Board (neue Ansicht, room.js: bringBoardForContent), erst das zu Ende bringen -
+  // der Ton entsteht derweil. Danach stehen Board und Figur so, wie die Antwort es annimmt (Zeigen).
+  if (typeof boardReady === "function") await boardReady();
+  if (token !== actionToken) return false;
+  // Sitzt sie (chair.js) und die Antwort will mehr als Mimik (Gesten, Laufen, Board ...): erst aufstehen,
+  // der Ton entsteht derweil. Nur sprechen und schauen geht auch im Sitzen.
+  if (typeof sleep !== "undefined" && sleep.state !== "awake") {     // schläft: erst aufwachen (sleep.js)
+    await ensureAwake();
+    if (token !== actionToken) return false;
+  }
+  const seatedOk = a => ACTIONS_SEATED.has(a.kind) ||
+    (a.kind === "gesture" && (GESTURES[gestureName(a.func)] || {}).seated);   // Gähnen, Strecken
+  if (typeof chairNeedsStandUp === "function" && chairNeedsStandUp() &&
+      parts.some(p => p.action && !seatedOk(p.action))) {
+    await ensureStanding();
+    if (token !== actionToken) return false;
+  }
+  if (typeof cancelWalkTarget === "function") cancelWalkTarget();
   let nextText = 0;
   let waiting = [];                                  // Aktionen, die auf den nächsten Ton warten
   const run = async a => {

@@ -13,11 +13,11 @@
   <div id="room"></div>             <!-- gezeichneter Raum (room.js) -->
   <canvas id="chalk"></canvas>      <!-- Tafel hinter dem Board: mit der Maus malen -->
   <div id="room-shade"></div>       <!-- Abend/Nacht: Raum abdunkeln (das Board leuchtet selbst) -->
-  <div id="board-unit">             <!-- rollbares Board: Rahmen, Bildfläche, Ständer -->
-    <div class="deco board-stand"><i class="leg l"><b class="wheel"></b><b class="wheel"></b></i><i class="leg r"><b class="wheel"></b><b class="wheel"></b></i></div>
-    <div class="deco board-case"></div>
+  <div id="board-unit">             <!-- rollbares Board: Grafik (Rahmen, Ständer, Knopf), Bildfläche -->
+    <img class="deco" id="board-art" src="assets/board/board.png" alt="" draggable="false">  <!-- STAGE.boardArt -->
     <div id="board"><iframe id="board-frame" title="Board"></iframe></div>
-    <div class="deco" id="board-grip" title="Board zur Seite schieben (klicken oder ziehen)"></div>
+    <div class="deco" id="board-front"></div>  <!-- Teile der Grafik vor dem Inhalt (weiß in der Maske, stage.js) -->
+    <div class="deco" id="board-grip" title="Miku schiebt das Board zur Seite (klicken) - ziehen rollt es direkt"></div>
   </div>
 </div>
 
@@ -54,9 +54,14 @@
 <script src="js/pet.js"></script>          <!-- Streicheln am Kopf -->
 <script src="js/walk.js"></script>         <!-- Laufen auf der Stelle -->
 <script src="js/clips.js"></script>        <!-- Blender-Animationen: Kategorien, Abspielen -->
+<script src="js/sit.js"></script>          <!-- Sitzen: Haltung und Übergänge (Vorlage der Clips) -->
 <script src="js/stations.js"></script>     <!-- Stationen: Punkte, zu denen die Figur läuft -->
+<script src="js/chair.js"></script>
+<script src="js/sleep.js"></script>        <!-- müde werden, gähnen, im Sitzen einschlafen und aufwachen -->
+<script src="js/read.js"></script>         <!-- im Sitzen ein Buch lesen und umblättern -->        <!-- Stuhl und Zeigestock (Requisiten), Ablauf: holen, sitzen, aufstehen -->
 <script src="js/physics.js"></script>      <!-- Haar-Physik + Kollisionskörper -->
 <script src="js/cloth.js"></script>        <!-- Rock und Ärmel: feste Regeln, keine Physik -->
+<script src="js/formants.js"></script>     <!-- Vokal aus dem Klang der Stimme (Formanten) für den Lippensync -->
 <script src="js/face.js"></script>         <!-- Lippensync, Blinzeln -->
 <script src="js/voice.js"></script>        <!-- Stimme: lokaler TTS, Lautstärke -->
 <script src="js/expressions.js"></script>  <!-- Mimik: Ausdrücke aus Shape Keys -->
@@ -65,7 +70,7 @@
 <script src="js/panel.js"></script>        <!-- Bedienpanel -->
 <script src="js/stage.js"></script>        <!-- Bühne, Board, Kamera-Ausschnitt, Mausblick -->
 <script src="js/room.js"></script>         <!-- Raum: Fenster, Uhr, Licht, Tafel, rollbares Board -->
-<script src="js/room3d.js"></script>       <!-- 3D-Raum aus models/room.glb (falls vorhanden): Himmel, Wasser -->
+<script src="js/room3d.js"></script>       <!-- 3D-Raum aus assets/models/room/ (falls vorhanden): Himmel, Wasser -->
 <script src="js/pda.js"></script>          <!-- im PDA: Verbindung zum Popup (Bühne) bzw. Begleiter-Fenster -->
 <script src="js/main.js"></script>         <!-- Setup, Laden, Render-Schleife (startet alles) -->
 </body>

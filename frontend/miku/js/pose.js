@@ -295,10 +295,16 @@ function updatePose(dt) {
   // Beine: nur mit Idle (ein Clip oder die Ruhepose bestimmen die Beine selbst)
   updateFeet(dt, idleWeight);           // wann welcher Fuß einen Schritt macht
   applyWalkUpper(dt, idleWeight);       // Armschwung, Gegendrehung, Vorlage
+  if (typeof applySit === "function") applySit(dt);   // Sitzen im Code (sit.js) - sonst kommt es aus den Clips
+  if (typeof applySleep === "function") applySleep(dt);   // Einschlafen, Schlafen, Aufwachen (sleep.js)
+  if (typeof applyRead === "function") applyRead(dt);     // im Sitzen lesen (read.js)
+  if (typeof applyCarry === "function") applyCarry(dt);   // Stuhl tragen (chair.js)
   applyGesture();                       // Gesten liegen über Idle, Laufen und Clips
   updatePet(dt, time);                  // Streicheln am Kopf (pet.js)
   applyLegs(dt, idleWeight);            // Becken verlagern, Füße per IK am Boden halten
   applyFollow(dt, 1 - clipWeight);      // Trägheit: Oberkörper, Kopf und Arme schwingen nach
+  if (typeof applyStickAim === "function") applyStickAim();   // Zeigestock aufs Ziel - nach allem, was die Hand verschiebt
+  if (typeof applyReadHands === "function") applyReadHands(); // Hände am Buch (read.js) - ebenso spät
   // Lockere Finger nur ohne Clip - sonst würden animierte Finger zusätzlich gekrümmt.
   // Handposen einer Geste gelten trotzdem (siehe updateHands).
   updateHands(1 - clipWeight, time);

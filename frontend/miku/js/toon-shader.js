@@ -34,6 +34,44 @@ const MATERIAL_RULES = [
 ];
 const DEFAULT_GROUP = "cloth";
 
+// Schatten unter dem Rock. Sieht man doch einmal darunter - im Sitzen flach von vorn unter die Rockkante,
+// oder von unten -, wirkt es wie der Schatten des Rocks statt wie hell beleuchtete Haut und Wäsche:
+//  - materials/shade: liegen ganz unter dem Rock (in der .blend die Unterwäsche "Shirt2" samt Schleife
+//    "Shirt design2") - Faktor auf die Farbe (linear; 1 = Originalfarbe)
+//  - skin: Haut von Becken und Oberschenkeln oberhalb des Saums wird nach oben hin dunkler (Vertex-Farbe):
+//    von skinFrom (Höhe in der Ruhepose, m; Saum ~0,75) bis skinTo auf skinShade
+// Die Modelldatei bleibt unverändert - alles passiert beim Laden im Viewer.
+const UNDER_SKIRT = {
+  materials: /^(shirt2|shirt design2)$/i, shade: 0.05,
+  skin: /^haut k(ö|o|oe)rper$/i, skinBones: /^(Leg\.?[LR]|LowerBody)$/, skinFrom: 0.745, skinTo: 0.83, skinShade: 0.22
+};
+
+/** Haut unter dem Rock abdunkeln (UNDER_SKIRT.skin): Vertex-Farbe nach Höhe in der Ruhepose, nur für Punkte,
+    die an Becken und Oberschenkeln hängen (Hände, die neben dem Rock hängen, bleiben hell). */
+function shadeUnderSkirt(mesh, material) {
+  const g = mesh.geometry, pos = g.attributes.position, si = g.attributes.skinIndex, sw = g.attributes.skinWeight;
+  if (!pos || !si || !sw || !mesh.skeleton || g.userData.underSkirt) return;
+  const lower = new Set();
+  mesh.skeleton.bones.forEach((b, i) => { if (UNDER_SKIRT.skinBones.test(b.name)) lower.add(i); });
+  if (!lower.size) return;
+  const old = g.attributes.color, out = new Float32Array(pos.count * 3);
+  const get = (a, i, k) => (k === 0 ? a.getX(i) : k === 1 ? a.getY(i) : k === 2 ? a.getZ(i) : a.getW(i));
+  let shaded = 0;
+  for (let i = 0; i < pos.count; i++) {
+    let w = 0;
+    for (let k = 0; k < 4; k++) if (lower.has(get(si, i, k))) w += get(sw, i, k);
+    let t = clamp((pos.getY(i) - UNDER_SKIRT.skinFrom) / (UNDER_SKIRT.skinTo - UNDER_SKIRT.skinFrom), 0, 1);
+    t = t * t * (3 - 2 * t) * Math.min(1, w);
+    const f = 1 - (1 - UNDER_SKIRT.skinShade) * t;
+    if (t > 0.01) shaded++;
+    for (let c = 0; c < 3; c++) out[i * 3 + c] = (old ? get(old, i, c) : 1) * f;
+  }
+  g.setAttribute("color", new THREE.BufferAttribute(out, 3));
+  g.userData.underSkirt = true;
+  material.vertexColors = true;
+  console.log("Schatten unter dem Rock: " + shaded + " Punkte der Haut (" + material.name + ")");
+}
+
 // Leuchten im Dunkeln: Türkise/blaue Stellen strahlen selbst, unabhängig vom (nachts gedimmten)
 // Licht - Panel "Darstellung" -> "✨ Türkis leuchtet nachts", dazu ein Lichthof (bloom.js).
 // Erkannt wird die Farbe in der Textur (Farbton, Sättigung, Helligkeit), nicht das Material:
@@ -144,6 +182,7 @@ function createToonMaterial(original, group) {
     name: original.name + " (Toon)",
     color: original.color ? original.color.clone() : new THREE.Color(0xffffff),
     map: original.map || null,
+    vertexColors: original.vertexColors === true,
     side: original.side,
     transparent: blended,
     // Opake Teile: Alpha nur als Schnittkante -> keine Sortierfehler bei Haaren
@@ -204,6 +243,12 @@ function prepareMeshMaterials(mesh) {
   original.roughnessMap = null;
   original.metalness = 0;
   original.roughness = 1;
+  // Schatten unter dem Rock - vor dem Toon-Material, das Farbe und Vertex-Farben übernimmt
+  if (UNDER_SKIRT.materials.test(original.name || "") && !original.userData.underSkirt && original.color) {
+    original.userData.underSkirt = true;
+    original.color.multiplyScalar(UNDER_SKIRT.shade);
+  }
+  if (UNDER_SKIRT.skin.test(original.name || "") && mesh.isSkinnedMesh) shadeUnderSkirt(mesh, original);
   original.needsUpdate = true;
 
   if (!toonCache.has(original)) toonCache.set(original, createToonMaterial(original, group));
@@ -215,8 +260,10 @@ function prepareMeshMaterials(mesh) {
   styledMeshes.push(mesh);
 }
 
+// maxFps: höchstens so viele Bilder pro Sekunde (0 = so viele, wie der Bildschirm kann) - siehe main.js
 const renderStyle = { anime: true, outline: false, physics: true, eyeDepth: true, debugCamera: false,
-                      brightness: 1.0, glow: true, bloom: 1.0 };
+                      brightness: 1.0, glow: true, bloom: 1.0, maxFps: 60 };
+const MAX_FPS_STEPS = [60, 30, 0];                       // Panel "Darstellung": Knopf schaltet reihum
 const BLOOM_LAYER = 1;
 
 /* =========================================================================
@@ -277,13 +324,14 @@ function applyRenderStyle() {
 
 /* ---- Darstellung speichern (viewer_settings.json über voice.js, zusammen mit der Stimme) ---- */
 let updateDisplayPanel = null;
-const DISPLAY_KEYS = ["brightness", "glow", "bloom"];
+const DISPLAY_KEYS = ["brightness", "glow", "bloom", "maxFps"];
 function applyDisplaySettings(v) {
   if (!v || typeof v !== "object" || !v.display) return;
   const d = v.display;
   if (isFinite(d.brightness)) renderStyle.brightness = Math.min(2.5, Math.max(0.2, +d.brightness));
   if (typeof d.glow === "boolean") renderStyle.glow = d.glow;
   if (isFinite(d.bloom)) renderStyle.bloom = Math.min(3, Math.max(0, +d.bloom));
+  if (isFinite(d.maxFps)) renderStyle.maxFps = Math.min(240, Math.max(0, Math.round(+d.maxFps)));
   applyLighting();
   if (typeof updateDisplayPanel === "function") updateDisplayPanel();
 }

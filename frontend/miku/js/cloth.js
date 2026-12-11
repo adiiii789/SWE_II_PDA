@@ -12,6 +12,9 @@
             2. folgt dem Oberschenkel: Bewegt sich das Bein auf ein Rockteil zu (z. B. nach vorn
                zum vorderen Teil), dreht das Teil mit (CLOTH.legToward), sonst nur leicht
                (CLOTH.legAway). So stößt das Bein den Rock vor sich her statt durchzustechen.
+            2b. liegt auf: Ist der Oberschenkel weit angehoben (Sitzen, Hocken; CLOTH.drape), dreht das
+               Teil danach zurück Richtung Hängelage, bis es das Bein berührt - sonst klappte der Rock
+               mit den ~90° des Oberschenkels hoch, und man sah darunter.
             3. weicht Ärmelglocken und Händen nach innen aus (COLLIDERS.sleeves in physics.js),
                abgewogen gegen die Beine, wo nötig seitlich am Bein vorbei. Die Ausweichlage
                wird von Bild zu Bild weitergeführt und ändert sich höchstens mit CLOTH.dodgeSpeed -
@@ -26,6 +29,13 @@ const CLOTH = {
   hang: 0.35,               // 0 = Rock steif am Becken, 1 = hängt immer senkrecht wie in der Ruhepose
   legToward: 1.0,           // Anteil der Beindrehung, wenn sich das Bein auf das Rockteil zu bewegt
   legAway: 0.2,             // ... wenn es sich wegbewegt (der Stoff hängt eher)
+  // Aufliegen (Regel 2b): Ab so weit angehobenem Oberschenkel (rad gegen die Ruhelage) legt sich das Rockteil
+  // wieder auf das Bein, statt hochzuklappen - ganz ab drape.to. Laufen (~0,45) bleibt darunter, Sitzen ~1,6.
+  // pad: Polster an der Rockkante (Spitze des Teils) beim Aufliegen - die Bein-Kapsel ist dicker als der Oberschenkel,
+  // mit dem vollen Polster schwebte der Rock 3-4 cm darüber, und flach von vorn sah man darunter.
+  // padInner: dasselbe für die inneren Punkte - der Hüftansatz der Kapsel ist im Sitzen zu dick (dort knickt der
+  // Stoff); stark negativ = die inneren Punkte zählen aufliegend kaum noch.
+  drape: { from: 0.7, to: 1.25, pad: -0.004, padInner: -0.07 },
   sleeveFollowHand: 0.5,    // Anteil der Handdrehung (gegenüber dem Unterarm), dem die Glocke folgt
   sleeveRadius: 0.05,       // Radius der Ärmelglocke am Ende (m, aus dem Mesh)
   sleeveMaxShift: 0.012,    // so weit darf das Glockenende vom Rock weg kippen (m) - Hand bleibt drin
@@ -104,7 +114,7 @@ function turnBoneTowards(bone, from, to) {
 const panelPoint = (p, f, out) => p.bone.localToWorld(out.copy(p.axis).multiplyScalar(p.len * f));
 
 /** Rockteil um seinen Ansatz drehen, bis kein geprüfter Punkt mehr in einer der Formen liegt. */
-function pushPanelOut(panel, shapes, pad) {
+function pushPanelOut(panel, shapes, pad, padInner = pad) {
   const from = new THREE.Vector3(), to = new THREE.Vector3();
   for (let iter = 0; iter < 4; iter++) {
     let depth = 0;
@@ -112,7 +122,7 @@ function pushPanelOut(panel, shapes, pad) {
       panelPoint(panel, f, _cv3);
       for (const shape of shapes) {
         _cv4.copy(_cv3);
-        pushOut(_cv4, shape, pad);
+        pushOut(_cv4, shape, f >= 0.999 ? pad : padInner);
         const d = _cv4.distanceTo(_cv3);
         if (d > depth) { depth = d; from.copy(_cv3); to.copy(_cv4); }   // tiefster Punkt: vorher / nachher
       }
@@ -188,6 +198,35 @@ function pushPanelInward(panel, sleeves, legs, inward, dt) {
   if (a > 1e-5 || Math.abs(b) > 1e-5) applyWorldRotation(panel.bone, dodgeRotation(a, b, _cRot));
 }
 
+/** 0 unterhalb von a, 1 oberhalb von b, dazwischen weich (smoothstep). */
+function smoothRange(x, a, b) {
+  const t = clamp((x - a) / (b - a), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+/** Berührt das Rockteil (geprüfte Punkte samt Polster: pad an der Spitze, padInner innen) eines der Beine? */
+function panelTouchesLegs(panel, legs, pad, padInner) {
+  panel.bone.updateMatrixWorld(true);
+  for (const f of CLOTH.points) {
+    panelPoint(panel, f, _cv5);
+    const pd = f >= 0.999 ? pad : padInner;
+    for (const s of legs) if (penetration(_cv5, s, pd) > 1e-4) return true;
+  }
+  return false;
+}
+
+/** Regel b2: vom Mitdrehen (aktuelle Lage) Richtung Hängelage hung zurück, höchstens um den Anteil w,
+    und nur so weit, bis das Teil das Bein berührt (Halbierungssuche) - es liegt dann auf. */
+const _cFollow = new THREE.Quaternion();
+function drapePanel(panel, hung, w, legs, pad, padInner) {
+  _cFollow.copy(panel.bone.quaternion);
+  const at = s => { panel.bone.quaternion.copy(_cFollow).slerp(hung, s); return panelTouchesLegs(panel, legs, pad, padInner); };
+  if (!at(w)) return;                       // ganz zurück, ohne das Bein zu berühren
+  let lo = 0, hi = w;
+  for (let i = 0; i < 9; i++) { const mid = (lo + hi) / 2; if (at(mid)) hi = mid; else lo = mid; }
+  at(lo);
+}
+
 /** Pro Bild nach der Animation, vor der Haarphysik. w = Anteil der Regeln (1 = ganz, 0 = Clip gilt). */
 function applyCloth(w = 1, dt = 1 / 60) {
   if (!CLOTH.enabled || !modelRoot || w <= 0.001 || !rig.lower) return;
@@ -229,14 +268,25 @@ function applyCloth(w = 1, dt = 1 / 60) {
     const dLB = thighDir(p.side, new THREE.Vector3()).applyQuaternion(lowerInv);
     const toward = _cv3.subVectors(dLB, p.legRest).dot(p.out);
     const k = CLOTH.legAway + (CLOTH.legToward - CLOTH.legAway) * clamp(toward / 0.04 + 0.5, 0, 1);
+    const hung = p.bone.quaternion.clone();                       // Lage nach a) - Ziel für e)
     _cq1.setFromUnitVectors(p.legRest, dLB);
     _cq2.copy(_cIdentity).slerp(_cq1, k);
     applyWorldRotation(p.bone, _cq3.copy(lowerQ).multiply(_cq2).multiply(lowerInv));
-    // c) Ärmelglocken und Händen nach innen ausweichen, abgewogen gegen die Beine
-    if (shapes.sleeves) pushPanelInward(p, shapes.sleeves, shapes.legs || [],
+    // b2) Aufliegen: Ist der Oberschenkel weit angehoben (Sitzen, Hocken), legt sich das Teil zurück
+    //     auf ihn - es dreht Richtung Hängelage, bis es das Bein berührt. Ohne das klappte der Rock beim
+    //     Sitzen hoch: Das Teil steht schon in Ruhe schräg ab und drehte dann noch die ~90° des
+    //     Oberschenkels voll mit - die Kante zeigte nach vorn oben, man sah darunter.
+    const lift = Math.acos(clamp(dLB.dot(p.legRest), -1, 1));
+    const dw = smoothRange(lift, CLOTH.drape.from, CLOTH.drape.to);
+    const legPad = CLOTH.pad.legs + (CLOTH.drape.pad - CLOTH.pad.legs) * dw;          // aufliegend: weniger Polster
+    const legPadIn = CLOTH.pad.legs + (CLOTH.drape.padInner - CLOTH.pad.legs) * dw;
+    if (dw > 0.001 && shapes.legs) drapePanel(p, hung, dw, shapes.legs, legPad, legPadIn);
+    // c) Ärmelglocken und Händen nach innen ausweichen, abgewogen gegen die Beine (aufliegend nicht:
+    //    Dort liegen die Hände auf dem Rock im Schoß; das Ausweichen klingt dann langsam ab)
+    if (shapes.sleeves) pushPanelInward(p, dw < 0.5 ? shapes.sleeves : [], shapes.legs || [],
       p.out.clone().applyQuaternion(lowerQ).negate(), dt);
     // d) harte Grenze: die Beine
-    if (shapes.legs) pushPanelOut(p, shapes.legs, CLOTH.pad.legs);
+    if (shapes.legs) pushPanelOut(p, shapes.legs, legPad, legPadIn);
     if (w < 0.999) {
       const rule = p.bone.quaternion.clone();
       p.bone.quaternion.copy(start).slerp(rule, w);

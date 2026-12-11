@@ -67,7 +67,10 @@ const walk = { mode: "none", weight: 0, yaw: 0, yawVel: { v: 0 }, speed: 0, targ
                phase: 0, classic: 0 };                    // alte Laufanimation: Phase des Gangzyklus, Anteil 0..1
 
 const approach = (cur, target, step) => cur < target ? Math.min(target, cur + step) : Math.max(target, cur - step);
-function walkSpeedMax() { return WALK.stride * WALK.cadence; }
+/** Tempo des aktuellen Laufziels (walkTo({..., tempo})): 1 = normal. Erhöht die Schrittfrequenz, nicht nur das
+    Vorankommen - sonst rutschen die Füße (z. B. room.js: Board schnell holen, ROOM.fetch). */
+function walkTempo() { return (walk.target && walk.target.tempo) || 1; }
+function walkSpeedMax() { return WALK.stride * WALK.cadence * walkTempo(); }
 
 /* ---- Alte Laufanimation: Standort (festes Tempo, Drehen auf der Stelle) ---- */
 function dampAngle(cur, target, rate, dt) {
@@ -123,7 +126,7 @@ function walkLegClassic(thigh, knee, ankle, s, c, w) {
 function applyWalkClassic(dt, w) {
   if (w <= 0.001) return;
   const O = WALK.old;
-  walk.phase += dt * WALK.cadence * Math.PI * Math.max(w, 0.2);
+  walk.phase += dt * WALK.cadence * walkTempo() * Math.PI * Math.max(w, 0.2);
   const p = walk.phase, s = Math.sin(p), c = Math.cos(p);
   // Becken: absenken bei gespreizten Beinen, seitlich über das Standbein, mitdrehen
   const drop = O.legLength * (1 - Math.cos(O.thigh * Math.abs(s))) * 0.95;
@@ -154,8 +157,9 @@ function updateWalkRoot(dt) {
     dx = goal.x - root.position.x; dz = goal.z - root.position.z;
     d = Math.hypot(dx, dz);
     if (d > WALK.arriveDist) {
-      // Kurze Wege (ein, zwei Schritte) geht sie seitlich, ohne sich erst hinzudrehen
-      const shuffle = d < 0.14 && walk.speed < 0.2;
+      // Kurze Wege (ein, zwei Schritte) geht sie seitlich, ohne sich erst hinzudrehen - mit
+      // walkTo({shuffle: true}) auch längere (z. B. rückwärts vor den Stuhl, chair.js)
+      const shuffle = t.shuffle || (d < 0.14 && walk.speed < 0.2);
       targetYaw = shuffle ? t.yaw : Math.atan2(dx, dz);
       const facing = shuffle ? 0.5 : Math.cos(angleDiff(targetYaw, walk.yaw));
       if (facing > 0.55 || shuffle)                              // erst eindrehen, dann gehen
@@ -202,6 +206,7 @@ const feet = {
   body: new THREE.Vector3(), vel: new THREE.Vector3(), hasBody: false,
   shift: 0, shiftV: { v: 0 },          // Becken seitlich (m, + = zur linken Seite der Figur)
   drop: 0,                             // Becken abgesenkt (m, negativ)
+  kneeIn: 0,                           // 0..1: Knie zur Mitte (Sitzen, sit.js) - gilt für dieses Bild
   phase: 0, armPhase: 0, armV: { v: 0 }, forePhase: 0, foreV: { v: 0 },   // -1..1: + = linker Fuß vorne
   lift: 0                              // -1..1: + = linker Fuß in der Luft
 };
@@ -272,7 +277,7 @@ function updateFeet(dt, w) {
   }
 
   // --- Takt: Schritt starten, wenn ein Fuß ihn braucht -----------------------
-  const interval = moving ? 1 / WALK.cadence : 0.4;      // im Stand kürzere, schnellere Nachsetzer
+  const interval = moving ? 1 / (WALK.cadence * walkTempo()) : 0.4;      // im Stand kürzere, schnellere Nachsetzer
   feet.timer -= dt;
   const need = f => !f.swing && (
     flatDist(f.g, footHome(f, _home)) > (moving ? 0.03 : WALK.standTolerance) ||
@@ -294,7 +299,7 @@ function updateFeet(dt, w) {
   }
 
   // --- Ziel jedes Fußes für dieses Bild ------------------------------------
-  const interval2 = 1 / WALK.cadence;
+  const interval2 = 1 / (WALK.cadence * walkTempo());
   for (const s of ["L", "R"]) {
     const f = feet[s], sw = f.swing;
     f.pitch = 0; f.up = 0;
@@ -400,9 +405,9 @@ function applyLegs(dt, w) {
 
   for (const s of ["L", "R"]) {
     const f = feet[s], sx = s === "L" ? 1 : -1;
-    // Knie zeigt nach vorne (zwischen Körper- und Fußrichtung), minimal nach außen
+    // Knie zeigt nach vorne (zwischen Körper- und Fußrichtung), minimal nach außen - im Sitzen zur Mitte
     const yaw = walk.yaw + angleDiff(f.yawNow, walk.yaw) * 0.5;
-    _pole.set(0.06 * sx, 0.05, 1).applyAxisAngle(AXIS.y, yaw);
+    _pole.set((0.06 - 0.42 * feet.kneeIn) * sx, 0.05, 1).applyAxisAngle(AXIS.y, yaw);
     solveLimb(f.leg, f.knee, f.ankle, f.pos, _pole, w);
     // Fuß: flach auf dem Boden in seiner Richtung, beim Schritt abrollen
     _fq.setFromAxisAngle(AXIS.y, f.yawNow).multiply(_fq2.setFromAxisAngle(AXIS.x, f.pitch)).multiply(f.restQ);
@@ -411,4 +416,5 @@ function applyLegs(dt, w) {
     if (w >= 0.999) f.ankle.quaternion.copy(_fq); else f.ankle.quaternion.slerp(_fq, w);
     f.ankle.updateMatrixWorld(true);
   }
+  feet.kneeIn = 0;                      // setzt sit.js jedes Bild neu
 }

@@ -113,7 +113,8 @@ VOICE_HOTKEY = _ENV.get("PDA_VOICE_HOTKEY", "Cmd+Alt+Space" if IS_MAC else "Ctrl
 VOICE_MAX_RECORDING_S = 60            # vergessen, nochmal zu drücken: dann nach so vielen Sekunden abschicken
 
 # Proaktive Meldungen (backend/proactive.py): EVE meldet sich von sich aus.
-# Test-Makro: globales Tastenkürzel, leer = aus. Auch über das Symbolmenü auslösbar.
+# Kalender-Makro: globales Tastenkürzel, zeigt den Kalender von heute als Meldung; leer = aus.
+# Die Vorführung (Anlass "demo") gibt es im Symbolmenü.
 PROACTIVE_HOTKEY = _ENV.get("PDA_PROACTIVE_HOTKEY", "Cmd+Alt+P" if IS_MAC else "Ctrl+Alt+P")
 PROACTIVE_SPEAK = _ENV.get("PDA_PROACTIVE_SPEAK", "1") != "0"           # Meldung vorlesen
 # Popup von selbst öffnen (wie ein Klick aufs Symbol); "0" = stattdessen Systembenachrichtigung
@@ -157,8 +158,8 @@ POPUP_ANIMATION_MS = 500
 COMPANION_ENABLED = _ENV.get("PDA_COMPANION", "1") != "0"
 COMPANION_PAGE = FRONTEND_DIR / "companion.html"
 # Eigenes 3D-Modell (glTF/GLB) statt der eingebauten Figur; fehlt die Datei, bleibt die eingebaute.
-COMPANION_MODELS_DIR = FRONTEND_DIR / "models"   # zur Auswahl in den Einstellungen (backend/companion_models.py)
-COMPANION_MODEL = Path(_ENV.get("PDA_COMPANION_MODEL") or FRONTEND_DIR / "models" / "companion.glb")
+COMPANION_MODELS_DIR = FRONTEND_DIR / "miku" / "assets" / "models" / "figures"   # Auswahl in den Einstellungen (backend/companion_models.py)
+COMPANION_MODEL = Path(_ENV.get("PDA_COMPANION_MODEL") or COMPANION_MODELS_DIR / "companion.glb")
 COMPANION_HEIGHT_RATIO = 0.34         # Höhe als Anteil der Bildschirmhöhe (höchstens so hoch wie das Popup)
 COMPANION_ASPECT = 0.7                # Breite / Höhe
 COMPANION_GAP_PX = 4                  # Abstand zum Popup
@@ -172,7 +173,7 @@ COMPANION_POINTER_MS = 50             # so oft schaut der Begleiter nach dem Mau
 # lädt Modelle per fetch, und die Stimme (POST /tts) kommt von dort.
 MIKU_ENABLED = _ENV.get("PDA_MIKU", "1") != "0"
 MIKU_DIR = FRONTEND_DIR / "miku"                     # nur dieser Ordner wird ausgeliefert
-MIKU_MODEL = MIKU_DIR / "models" / "model.glb"       # Git LFS - fehlt sie, zeigt der Viewer einen Hinweis
+MIKU_MODEL = MIKU_DIR / "assets" / "models" / "miku" / "model.glb"   # Git LFS - fehlt sie, zeigt der Viewer einen Hinweis
 MIKU_DATA_DIR = Path(_ENV.get("PDA_MIKU_DATA_DIR") or APP_DATA_DIR / "miku")   # Viewer-Einstellungen, Sprach-Cache
 MIKU_COMPANION_ID = "miku"                           # Kennung der Figur in der Auswahl des Begleiters
 # Miku-Stimme: Edge-TTS (online) + RVC (lokal) als eigener Dienst mit eigener venv (miku_tts/setup_tts.bat).

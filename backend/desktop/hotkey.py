@@ -3,7 +3,7 @@
 Windows meldet das Kürzel (RegisterHotKey) als WM_HOTKEY an die Nachrichtenschleife des
 Haupt-Threads; ein nativer Event-Filter von Qt fängt sie ab und sendet das Signal `triggered`.
 macOS registriert sein Kürzel in macos_hotkey.py mit Carbon.
-Heute das Test-Makro für proaktive Meldungen (config.PROACTIVE_HOTKEY).
+Heute das Kalender-Makro (config.PROACTIVE_HOTKEY) und das Sprach-Makro (config.VOICE_HOTKEY).
 """
 from __future__ import annotations
 

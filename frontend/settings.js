@@ -134,7 +134,7 @@ function companionFields() {
     ...miku,
     {key: "shown", kind: "bool", label: "3D-Begleiter anzeigen"},
     {key: "model", kind: "choice", label: "Figur",
-      help: "Modelle aus dem Ordner frontend/models. Anpassen lässt sich jedes über eine gleichnamige .json-Datei.",
+      help: "Modelle aus dem Ordner frontend/miku/assets/models/figures. Anpassen lässt sich jedes über eine gleichnamige .json-Datei.",
       choices: [...companionChoice.models.map(model => ({value: model.id, label: model.title})),
         {value: "builtin", label: "Eingebaute Figur"}]},
     {key: "side", kind: "choice", label: "Position", help: "Auf welcher Seite des Fensters die Figur steht.",

@@ -19,7 +19,11 @@ const PHYSICS = {
   step: 1 / 60,          // feste Schrittweite für stabile Simulation
   maxSteps: 4,
   gravityDir: new THREE.Vector3(0, -1, 0),
-  wind: new THREE.Vector3()   // Luftzug (Weltrichtung * Stärke) - setzt room.js bei offenem Fenster
+  wind: new THREE.Vector3(),  // Luftzug (Weltrichtung * Stärke) - setzt room.js bei offenem Fenster
+  floor: 0.01,           // Boden (Welt-y): im Sitzen reichen die Zöpfe sonst durch ihn hindurch
+  // Weitere Kollisionskörper außerhalb der Figur (wie COLLIDERS, aber mit bone = beliebiges Objekt):
+  // der Stuhl, solange er steht (chair.js). Gilt für Ketten mit props: true.
+  extraColliders: []
 };
 
 // Kollisionskörper: Kugel = {bone, at, r}, Kapsel = {bone, from, to, r}
@@ -77,10 +81,10 @@ const COLLIDERS = {
 const SPRING_CHAINS = [
   { name: "Zöpfe", roots: ["Twintail1.L", "Twintail1.R"],
     stiffness: [1.6, 0.7], drag: 0.28, gravity: 0.35, hitRadius: 0.03, tip: 0.15,
-    colliders: ["body", "legs", "skirt", "arms"] },
+    colliders: ["body", "legs", "skirt", "arms"], props: true },
   { name: "Zopf-Strähnen", roots: ["TwintailA1.L", "TwintailA1.R", "TwintailB1.L", "TwintailB1.R"],
     stiffness: [1.6, 0.7], drag: 0.28, gravity: 0.35, hitRadius: 0.03, tip: 0.15,
-    colliders: ["body", "legs", "skirt", "arms"] },
+    colliders: ["body", "legs", "skirt", "arms"], props: true },
   { name: "Pony", roots: ["Bangs.L", "Bangs.R", "BangsCenter", "Ahoge.L", "Ahoge.R"],
     stiffness: [4.0, 4.0], drag: 0.6, gravity: 0.05, hitRadius: 0.01, tip: 0.08,
     colliders: [] },
@@ -147,7 +151,7 @@ function setupPhysics() {
           bone, axis, length,
           stiffness: chain.stiffness[0] + (chain.stiffness[1] - chain.stiffness[0]) * f,
           drag: chain.drag, gravity: chain.gravity, hitRadius: chain.hitRadius,
-          colliders: groups,
+          colliders: groups, props: !!chain.props,
           current: tail.clone(), prev: tail.clone()
         });
       });
@@ -196,9 +200,17 @@ function stepSpring(j, dt) {
        .addScaledVector(PHYSICS.wind, (0.3 + j.gravity) * dt);   // leichte Teile (Haare) fängt der Wind stärker
   // Länge erhalten
   _next.sub(_wp).normalize().multiplyScalar(j.length).add(_wp);
-  // Kollision
+  // Kollision (Körper, dann Requisiten wie der Stuhl), zuletzt der Boden
   for (const shape of j.colliders) {
     pushOut(_next, shape, j.hitRadius);
+    _next.sub(_wp).normalize().multiplyScalar(j.length).add(_wp);
+  }
+  if (j.props) for (const shape of PHYSICS.extraColliders) {
+    pushOut(_next, shape, j.hitRadius);
+    _next.sub(_wp).normalize().multiplyScalar(j.length).add(_wp);
+  }
+  if (_next.y < PHYSICS.floor + j.hitRadius) {
+    _next.y = PHYSICS.floor + j.hitRadius;
     _next.sub(_wp).normalize().multiplyScalar(j.length).add(_wp);
   }
   j.prev.copy(j.current);

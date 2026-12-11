@@ -39,6 +39,15 @@
     --frame-edge: #b7c8dc; --floor-top: #ead9bd; --floor-bottom: #cdb590; --floor-line: #b89c74;
     --sky-top: #3f9df2; --sky-bottom: #a9dcff; --sky-horizon: #e4f6ff; --sun: #fffbe6; --cloud: #ffffff;
   }
+  /* Die Zeichnung (assets/room2d/*.svg) enthält die Farben für den Tag. Was sich mit der Tageszeit ändert,
+     trägt eine Klasse stop-…/fill-…/stroke-… und bekommt hier die Farbe der aktuellen Tageszeit (Variablen oben). */
+  #room .stop-wall-top { stop-color: var(--wall-top); }      #room .stop-wall-bottom { stop-color: var(--wall-bottom); }
+  #room .stop-floor-top { stop-color: var(--floor-top); }    #room .stop-floor-bottom { stop-color: var(--floor-bottom); }
+  #room .stop-sky-top { stop-color: var(--sky-top); }        #room .stop-sky-bottom { stop-color: var(--sky-bottom); }
+  #room .stop-sky-horizon { stop-color: var(--sky-horizon); } #room .stop-sun { stop-color: var(--sun); }
+  #room .fill-panel { fill: var(--panel); } #room .fill-trim { fill: var(--trim); } #room .fill-sky-top { fill: var(--sky-top); }
+  #room .stroke-wall-line { stroke: var(--wall-line); } #room .stroke-floor-line { stroke: var(--floor-line); }
+  #room .stroke-frame-edge { stroke: var(--frame-edge); }
   #room .room-back, #room .room-front { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; will-change: transform; }
   #room .room-front { pointer-events: none; }
   #room .room-front .hot { pointer-events: auto; }
@@ -115,13 +124,20 @@
   #chalk { position: absolute; cursor: crosshair; touch-action: none; transition: opacity 0.35s; }
   #chalk.wipe { opacity: 0; }
 
-  /* ---- Board: Rahmen, Bildfläche, Ständer mit Rollen. --dx verschiebt es (room.js) ---- */
+  /* ---- Board: Grafik (assets/board/board.png), darauf die Bildfläche. --dx verschiebt es (room.js) ----
+     #board-unit = die Bildfläche; Lage und Größe der Grafik und des Knopfs drumherum setzt stage.js
+     aus STAGE.boardArt (Pixel im PNG). */
   #board-unit {
-    position: absolute; --dx: 0em; --roll: 0rad; --slide: 1.25s;
+    position: absolute; --dx: 0em; --slide: 1.25s;
     transform: translateX(var(--dx)); transition: opacity 0.35s ease;
   }
   #board-unit.sliding { transition: transform var(--slide) cubic-bezier(0.5, 0, 0.18, 1), opacity 0.35s ease; }
-  #board-unit.settle .board-case, #board-unit.settle #board { animation: board-settle calc(var(--slide) + 0.5s) ease-out; transform-origin: 50% 130%; }
+  #board-unit.settle #board-art, #board-unit.settle #board, #board-unit.settle #board-front { animation: board-settle calc(var(--slide) + 0.5s) ease-out; }
+  #board-unit.settle #board { transform-origin: 50% 130%; }
+  #board-art { position: absolute; display: block; pointer-events: none; user-select: none; max-width: none; }
+  /* Teile der Grafik, die in die Bildfläche ragen (Maske: weiß) - über dem Inhalt, als kleine Kacheln */
+  #board-front { position: absolute; pointer-events: none; }
+  #board-front canvas { position: absolute; display: block; }
   @keyframes board-settle {
     0% { transform: rotate(0); } 12% { transform: rotate(-0.5deg); } 62% { transform: rotate(-0.15deg); }
     78% { transform: rotate(0.45deg); } 90% { transform: rotate(-0.15deg); } 100% { transform: rotate(0); }
@@ -129,44 +145,15 @@
   #board { position: absolute; top: 0; right: 0; bottom: 0; left: 0; overflow: hidden; background: white; }
   #board iframe { width: 100%; height: 100%; border: 0; display: block; background: transparent; }
   #board.empty iframe { visibility: hidden; }
+  #board.empty { background: transparent; }            /* leer: die Fläche aus dem Bild (mit ihren Kritzeleien) */
   #board.debug { outline: 2px dashed #ff3b8d; }  /* Board-Fläche im Debug-Modus sichtbar */
-  .board-case {
-    position: absolute; top: -1.05em; right: -1.05em; bottom: -1.05em; left: -1.05em; border-radius: 0.9em; background: #262d3b;
-    box-shadow: 0 0 0 0.12em #3a4354 inset, 0 0.5em 0.9em rgba(40, 60, 95, 0.3);
-  }
-  .board-case::before {   /* Kamera oben */
-    content: ""; position: absolute; left: 50%; top: 0.36em; width: 0.36em; height: 0.36em; margin-left: -0.18em;
-    border-radius: 50%; background: #19d39a; box-shadow: 0 0 0.4em #19d39a;
-  }
-  .board-case::after {    /* Leiste unten mit Betriebslicht */
-    content: ""; position: absolute; right: 9%; bottom: 0.33em; width: 3.6em; height: 0.36em; border-radius: 0.2em;
-    background: #2bc4e3; box-shadow: 0 0 0.5em rgba(43, 196, 227, 0.8);
-  }
-  .board-stand { position: absolute; left: 0; right: 0; top: 100%; height: var(--leg, 8em); pointer-events: none; }
-  .board-stand .leg { position: absolute; top: 1em; bottom: 0.75em; width: 0.9em; background: linear-gradient(90deg, #9aa7b8, #dfe6ee 45%, #8a97a8); border-radius: 0.2em; }
-  .board-stand .leg.l { left: 14%; } .board-stand .leg.r { right: 14%; }
-  .board-stand .leg::after {   /* Fuß */
-    content: ""; position: absolute; left: -3.2em; right: -3.2em; bottom: -0.1em; height: 0.7em; border-radius: 0.35em;
-    background: linear-gradient(#cfd8e3, #8d9aab);
-  }
-  .board-stand .wheel {
-    position: absolute; bottom: -0.78em; width: 1.5em; height: 1.5em; border-radius: 50%; z-index: 1;
-    background: conic-gradient(#3b4250 0 25%, #596273 0 50%, #3b4250 0 75%, #596273 0); border: 0.16em solid #262d3b; box-sizing: border-box;
-    transform: rotate(var(--roll));
-  }
-  #board-unit.sliding .wheel { transition: transform var(--slide) cubic-bezier(0.5, 0, 0.18, 1); }
-  .board-stand .wheel:first-child { left: -3.1em; } .board-stand .wheel:last-child { right: -3.1em; }
-  /* Griff links am Rahmen: klicken oder ziehen */
+  /* Knopf links (gemalt im PNG, das hier ist nur die Klickfläche darüber): klicken = Miku schiebt,
+     ziehen = Board rollt direkt mit der Maus */
   #board-grip {
-    position: absolute; left: -2.35em; top: 34%; height: 32%; width: 1.5em; border-radius: 0.6em 0 0 0.6em;
-    background: linear-gradient(90deg, #3fb9d6, #2a9dbb); cursor: ew-resize; touch-action: none;
-    box-shadow: -0.15em 0.2em 0.5em rgba(40, 60, 95, 0.3);
+    position: absolute; cursor: pointer; touch-action: none; border-radius: 0.6em 0 0 0.6em;
+    transition: background-color 0.15s, box-shadow 0.15s;
   }
-  #board-grip::after {
-    content: "⋮"; position: absolute; top: 0; right: 0; bottom: 0; left: 0; display: flex; align-items: center; justify-content: center;
-    color: #fff; font: 700 1.4em/1 sans-serif;
-  }
-  #board-grip:hover { filter: brightness(1.12); }
+  #board-grip:hover { background-color: rgba(255, 255, 255, 0.14); box-shadow: 0 0 0.6em rgba(63, 185, 214, 0.6); }
 
   /* Knopf zum Ein-/Ausblenden der rechten Leiste */
   #panel-toggle {
@@ -318,3 +305,14 @@ body.pda #chat-container { display: none !important; }
 body.pda-companion #panel-toggle, body.pda-companion #anim-panel { display: none !important; }
 body.pda-companion #stage, body.pda-companion #stage-narrow-bg, body.pda-companion #room3d { display: none !important; }
 body.pda-companion #hint { font-size: 12px; }
+
+/* "Zzz" über dem Kopf, wenn sie schläft (sleep.js setzt Lage und Größe --zzz; Bild: assets/effects/zzz.svg) */
+#zzz { position: fixed; width: 0; height: 0; z-index: 11; pointer-events: none; opacity: 0; transition: opacity 0.8s ease; --zzz: 32px; }
+#zzz.on { opacity: 1; }
+#zzz img { position: absolute; left: 0; bottom: 0; width: var(--zzz); height: auto; opacity: 0;
+           animation: zzz-float 3.3s ease-out infinite; }
+@keyframes zzz-float {
+  0%   { transform: translate(0, 0) scale(0.45) rotate(-10deg); opacity: 0; }
+  15%  { opacity: 1; }
+  100% { transform: translate(calc(var(--zzz) * -1.3), calc(var(--zzz) * -2.4)) scale(1.1) rotate(8deg); opacity: 0; }
+}

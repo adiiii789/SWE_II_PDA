@@ -1,6 +1,7 @@
 import datetime
 import unittest
 
+from backend.assistant.settings import TRAVEL_KEY
 from backend.assistant.skills.travel import planner
 from backend.assistant.skills.travel.planner import BIKE, CAR, FOOT, TAXI, TRAIN
 from backend.assistant.skills.travel.service import HomeAddressMissing, PlaceNotFound, TravelSetupError
@@ -209,10 +210,25 @@ class TransitTest(unittest.TestCase):
                 return None
 
         transit = TooLate()
-        plan = make_service(transit=transit).plan("Zuhause", "Universität", ARRIVE)
+        soon = NOW + datetime.timedelta(minutes=30)                          # die Verbindung braucht 41 Min.
+        plan = make_service(transit=transit).plan("Zuhause", "Universität", soon)
         self.assertEqual([call[0] for call in transit.calls], ["latest", "earliest"])
         self.assertEqual(transit.calls[1][1], NOW)                           # ab jetzt
         self.assertIsNotNone(self.train(plan))
+
+    def test_next_source_when_search_misses_a_timely_connection(self):
+        """VVS lieferte nur Verbindungen mit zu knappen Umstiegen: Die nächste ab jetzt käme Stunden zu
+        früh an. Nicht jetzt losschicken, sondern Transitous fragen."""
+        class Misses(FakeTransit):
+            def latest_journey(self, *args, **kwargs):
+                super().latest_journey(*args, **kwargs)
+                return None
+
+        vvs, transit = Misses(vvs_journey), FakeTransit()
+        plan = make_service(vvs=vvs, transit=transit).plan("Zuhause", "Universität", ARRIVE)
+        self.assertEqual([call[0] for call in vvs.calls], ["latest", "earliest"])
+        self.assertEqual(len(transit.calls), 1)
+        self.assertEqual(self.train(plan).depart_at, ARRIVE - datetime.timedelta(minutes=55))   # nicht NOW
 
     def test_home_trip_searches_forward(self):
         transit = FakeTransit()
@@ -322,6 +338,12 @@ class NextTripTest(unittest.TestCase):
         calls = len(ors_client.calls)
         self.assertIs(service.next_trip(interactive=False), first)
         self.assertEqual(len(ors_client.calls), calls)
+
+    def test_new_place_alias_replans(self):
+        service = make_service(calendar=FakeCalendar(event(location="LE1-C3.05 Vorlesung")), places="LE1 = Zuhause")
+        self.assertEqual(service.next_trip(interactive=False).plan.destination.label, "Zuhause, Mannheim")
+        service.preferences.set(TRAVEL_KEY, {"places": "LE.* = Universität"})   # im Popup geändert
+        self.assertEqual(service.next_trip(interactive=False).plan.destination.label, "Universität, Heidelberg")
 
     def test_missing_home_address(self):
         with self.assertRaises(HomeAddressMissing):
